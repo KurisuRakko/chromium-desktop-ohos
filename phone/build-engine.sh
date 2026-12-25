@@ -30,6 +30,8 @@ unshare -Urnm bash -euc '
   cp "$phone/native/phone_gpm_uv.h" chrome/browser/webauthn/
   cp "$phone/native/phone_passkey_policy.h" chrome/browser/ui/ohos/
   cp "$phone/native/phone_pdf."{cc,h} chrome/browser/ui/ohos/
+  cp "$phone/native/phone_extensions."{cc,h} chrome/browser/ui/ohos/
+  cp "$phone/native/phone_extension_policy.h" chrome/browser/ui/ohos/
   cp "$phone/native/phone_site_policy.h" chrome/browser/
   cp "$phone/native/phone_webui_policy.h" chrome/browser/
   cp "$phone/native/phone_discover.h" components/feed/core/v2/public/

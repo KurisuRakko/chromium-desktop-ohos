@@ -63,6 +63,7 @@ import lazy { PhoneSiteDialog, SiteDialogModel, SiteDialogAnswer, PhoneMenuActio
 import lazy { PhoneImagePreview, PhoneImagePreviewInfo, phoneImageContext, PHONE_IMAGE_PREVIEW_COMMAND } from './PhoneImagePreview';
 import lazy { PhoneNotificationDialog, PhoneSigninAccount, PhoneSigninPage, PhoneSigninSheet } from './PhoneSignin';
 import { PhoneHistoryPage, HistoryNotice } from './PhoneHistory';
+import { ExtensionReply, PhoneExtensions } from './PhoneExtensions';
 import { PhoneLibrary, LibraryReply, LibraryRow, nextLibraryRequest } from './PhoneLibrary';
 import { WebWindow, WebNodeHandleWindow } from 'web_engine';
 import { BrowserStartupState } from 'web_engine/src/main/ets/utils/BrowserStartupRequest';
@@ -261,6 +262,7 @@ interface BrowserState extends PhoneSiteDetails {
   paintAspect?: number;
   paintOffset?: number;
   paintViewport?: number;
+  extensionReply?: ExtensionReply;
   privatePasswords?: PrivatePasswordReply;
   pendingClosedTabs?: ClosedHubTab[];
   emptyOverview?: boolean;
@@ -865,6 +867,7 @@ struct PhoneBrowser {
   private selectingImage: boolean = false;
   private readonly voiceCapable: boolean = canIUse('SystemCapability.AI.SpeechRecognizer') &&
     canIUse('SystemCapability.Multimedia.Audio.Capturer');
+  @State extensionReply: ExtensionReply = { request: '', status: '' };
   @State pageActionMessage: string = '';
   @State pageActionButton: string = '';
   @State feedbackSequence: number = 0;
@@ -1062,6 +1065,10 @@ struct PhoneBrowser {
     this.transferTask = new PhoneDownloadTask(this.getUIContext().getHostContext() as common.UIAbilityContext,
       (message: string) => this.showNotice(message));
     listeners.set(this.widget, (state: BrowserState) => {
+      if (state.extensionReply) {
+        this.extensionReply = state.extensionReply;
+        return;
+      }
       if (state.downloadCount !== undefined) {
         this.transferTask?.update(state.downloadCount, state.downloadReceived || 0, state.downloadTotal || 0);
         return;
@@ -2858,8 +2865,9 @@ struct PhoneBrowser {
     }
     if (command === 'open') {
       const internal = value.match(/^chrome:\/\/(history|bookmarks|downloads|recent-tabs)(?:[/?#]|$)/i);
-      if (internal && !this.bookmarkToEdit) {
-        const url = 'chrome://' + internal[1].toLowerCase() + '/';
+      const extensions = /^chrome:\/\/extensions\/?$/i.test(value);
+      if ((internal || extensions) && !this.bookmarkToEdit) {
+        const url = internal ? 'chrome://' + internal[1].toLowerCase() + '/' : 'chrome://extensions/';
         const scene = nativeTabScene(url, this.privateMode);
         if (!scene || (!this.largeScreen && scene === 'privateHistory')) {
           this.showNotice('无法在无痕模式下打开此页面');
@@ -2872,6 +2880,7 @@ struct PhoneBrowser {
       }
       if (/^chrome:\/\/recent-tabs\/?$/i.test(value) && !this.privateMode) { this.openExtra('最近打开的标签页'); return; }
       const route = value.match(/^chrome:\/\/(history|bookmarks|downloads|settings)(?:[/?#]|$)/i);
+      if (extensions && !this.privateMode) { this.library = 'extensions'; return; }
       if (route) {
         this.library = route[1].toLowerCase();
         if (this.library === 'settings' || this.library === 'history') { this.send('account'); }
@@ -3268,7 +3277,7 @@ struct PhoneBrowser {
     if (this.bookmarkSheet) { this.bookmarkSheet = false; return true; }
     if (this.customizingHome) { this.backInCustomization(); return true; }
     if (this.addingShortcut) { this.addingShortcut = false; return true; }
-    if (this.extraPage()) { this.exitSecondary(); return true; }
+    if (this.extraPage() || this.library === 'extensions') { this.exitSecondary(); return true; }
     if (this.library === 'settings') {
       if (this.consumeSettingsBack()) { return true; }
       if (this.settingsNav.size() > 0) { this.settingsNav.pop(); }
@@ -8580,7 +8589,13 @@ struct PhoneBrowser {
 
   @Builder
   secondaryContent(scene: string, tabId: number = -1) {
-      if (scene === '最近打开的标签页') {
+      if (scene === 'extensions') {
+        PhoneExtensions({ reply: this.extensionReply, refreshKey: this.libraryChange,
+          inTab: tabId >= 0, visible: this.pageVisible && !this.privateMode &&
+            this.sceneInFront(scene, tabId) && !this.vaultRequest, bottomInset: tabId < 0 ? this.bottomInset : 0,
+          send: (value: string) => this.send('phoneExtensions', value),
+          dismiss: () => this.exitSecondary() })
+      } else if (scene === '最近打开的标签页') {
         Column() {
           if (tabId < 0) {
             Row() {

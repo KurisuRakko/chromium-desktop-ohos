@@ -221,6 +221,8 @@ export function nativeAddress(input: string): string {
     case 'new-tab-page':
     case 'new-tab-page-third-party':
     case 'newtab': return 'about:blank#newtab';
+    case 'extensions':
+      return /^chrome:\/\/extensions\/?$/i.test(input) ? 'chrome://extensions/' : '';
     case 'password-manager': return 'chrome://settings/passwords';
     case 'help': return 'chrome://settings/help';
     case 'settings': return 'chrome://settings' + (parts[2] || '/');
@@ -311,6 +313,7 @@ export function settingsAddressPage(url: string): string {
 // SettingsActivity, quick delete, help and bookmark editing have their own hosts.
 export function nativeTabScene(url: string, incognito: boolean): string {
   switch (url) {
+    case 'chrome://extensions/': return incognito ? '' : 'extensions';
     case 'chrome://history/': return incognito ? 'privateHistory' : 'history';
     case 'chrome://bookmarks/': return 'bookmarks';
     case 'chrome://downloads/': return 'downloads';

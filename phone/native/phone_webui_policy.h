@@ -56,9 +56,9 @@ constexpr bool IsNavigationHost(std::string_view host) {
 // These are handled by PhoneLayout.nativeAddress, never by desktop WebUI.
 constexpr bool IsNativeHost(std::string_view host) {
   return host == "settings" || host == "help" || host == "password-manager" ||
-         host == "history" || host == "bookmarks" || host == "downloads" ||
-         host == "recent-tabs" || host == "newtab" || host == "new-tab-page" ||
-         host == "new-tab-page-third-party";
+         host == "extensions" || host == "history" || host == "bookmarks" ||
+         host == "downloads" || host == "recent-tabs" || host == "newtab" ||
+         host == "new-tab-page" || host == "new-tab-page-third-party";
 }
 
 void ShareNetLog(content::WebContents* contents, const base::FilePath& file);

@@ -73,6 +73,7 @@ test('native pages keep Android list widths and remain usable in split screen', 
 
 test('native tab allowlist keeps private history separate and excludes modal destinations', () => {
   for (const [url, normal, incognito] of [
+    ['chrome://extensions/', 'extensions', ''],
     ['chrome://history/', 'history', 'privateHistory'],
     ['chrome://bookmarks/', 'bookmarks', 'bookmarks'],
     ['chrome://downloads/', 'downloads', 'downloads'],
@@ -319,6 +320,8 @@ test('only native pages bypass the engine address classifier', () => {
     ['chrome://downloads/', 'chrome://downloads/'],
     ['chrome://recent-tabs', 'chrome://recent-tabs/'],
     ['chrome://newtab', 'about:blank#newtab'],
+    ['chrome://extensions', 'chrome://extensions/'],
+    ['CHROME://extensions/', 'chrome://extensions/'],
     ['chrome-native://newtab/', 'about:blank#newtab'],
     ['chrome-native://settings/content', 'chrome://settings/content'],
     ['chrome-native://downloads/', 'chrome://downloads/'],
@@ -336,6 +339,7 @@ test('only native pages bypass the engine address classifier', () => {
   for (const url of ['chrome://flags/#enable-test', 'chrome://version', 'chrome://gpu', 'about:blank',
     'about:version', 'chrome://not-installed', 'chrome://history@example.org', 'chrome-untrusted://settings',
     'chrome://extensions/shortcuts', 'about:extensions', 'chrome://extensions/?id=test',
+    'chrome://extensions/#section', 'chrome://extensions.example/', 'chrome://extensions@evil/',
     'chrome-native://extensions/', 'chrome-native://flags/', 'chrome-native://settings:99/',
     'chrome-native://history@evil/', 'chrome-native://help', 'chrome-native:downloads',
     'chrome://password-manager-internals', 'chrome://password-manager:443', 'chrome://password-manager@evil',
