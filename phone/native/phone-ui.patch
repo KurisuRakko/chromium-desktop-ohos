@@ -86,12 +86,14 @@
  }
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -2181,11 +2181,28 @@
+@@ -2181,11 +2181,33 @@
      sources += [
        "ui/ohos/browser_exit_monitor_ohos.cc",
        "ui/ohos/execute_command_singleton.cc",
 +      "ui/ohos/phone_autofill_view.cc",
 +      "ui/ohos/phone_autofill_view.h",
++      "ui/ohos/phone_extension_actions.cc",
++      "ui/ohos/phone_extension_actions.h",
 +      "ui/ohos/phone_extension_install.cc",
 +      "ui/ohos/phone_extension_install.h",
 +      "ui/ohos/phone_extension_policy.h",
@@ -108,8 +110,11 @@
        "//chrome/browser/ui/ohos:browser_integration_headers",
 +      "//chrome/browser/policy",
 +      "//chrome/browser/ui/ohos:phone_theme_colors",
++      "//chrome/browser/ui/views/extensions:extension_popup",
++      "//chrome/browser/ui/views/frame:browser_view_header",
 +      "//components/feed/core/v2:feed_core_v2",
 +      "//components/prefs",
++      "//components/tabs:public",
 +      "//extensions/browser",
 +      "//extensions/common",
        "//chrome/browser/captive_portal",
@@ -15366,3 +15371,150 @@
    std::string extension_id;
    if (response_head->mime_type == pdf::kPDFMimeType) {
      // A generic MIME handler extension called
+--- a/chrome/browser/ui/views/extensions/extension_popup.cc
++++ b/chrome/browser/ui/views/extensions/extension_popup.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/views/extensions/extension_popup.h"
+ 
+ #include "base/check.h"
++#include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -175,11 +176,56 @@
+   }
+ }
+ 
++#if BUILDFLAG(IS_OHOS)
++bool ExtensionPopup::IsPhonePopup() const {
++  return arrow() == views::BubbleBorder::FLOAT &&
++         base::CommandLine::ForCurrentProcess()->HasSwitch("ohos-phone-ui");
++}
++
++gfx::Rect ExtensionPopup::GetBubbleBounds() {
++  gfx::Rect bounds = BubbleDialogDelegateView::GetBubbleBounds();
++  auto* anchor = GetAnchorView();
++  if (!IsPhonePopup() || !anchor) {
++    return bounds;
++  }
++  gfx::Rect visible = anchor->GetVisibleBounds();
++  visible.Offset(anchor->GetBoundsInScreen().OffsetFromOrigin());
++  visible.ClampToCenteredSize(bounds.size());
++  return visible;
++}
++
++void ExtensionPopup::OnAnchorBoundsChanged() {
++  if (IsPhonePopup() && GetWidget() && !GetWidget()->IsClosed() &&
++      extension_view_ && GetAnchorView() && phone_max_size_ != GetMaxBounds()) {
++    phone_max_size_ = GetMaxBounds();
++    extension_view_->Init();
++  }
++  BubbleDialogDelegateView::OnAnchorBoundsChanged();
++}
++#endif
++
+ gfx::Size ExtensionPopup::GetMinBounds() {
++#if BUILDFLAG(IS_OHOS)
++  if (IsPhonePopup()) {
++    gfx::Size size = kMinSize;
++    size.SetToMin(GetMaxBounds());
++    return size;
++  }
++#endif
+   return kMinSize;
+ }
+ 
+ gfx::Size ExtensionPopup::GetMaxBounds() {
++#if BUILDFLAG(IS_OHOS)
++  if (IsPhonePopup()) {
++    gfx::Size size = kMaxSize;
++    if (auto* anchor = GetAnchorView()) {
++      size.SetToMin(anchor->GetVisibleBounds().size());
++    }
++    size.SetToMax(gfx::Size(1, 1));
++    return size;
++  }
++#endif
+ #if BUILDFLAG(IS_OZONE)
+   // Some platforms like wayland don't allow clients to know the global
+   // coordinates of the window. This means in those platforms we have no way to
+@@ -293,6 +339,12 @@
+   extension_view_ = AddChildView(std::make_unique<ExtensionViewViews>(
+       browser_->GetProfile(), host_.get()));
+   extension_view_->SetContainer(this);
++#if BUILDFLAG(IS_OHOS)
++  if (IsPhonePopup()) {
++    phone_max_size_ = GetMaxBounds();
++    extension_view_->SetMinimumSize(gfx::Size(1, 1));
++  }
++#endif
+   extension_view_->Init();
+ 
+   // See comments in OnWidgetActivationChanged().
+@@ -318,6 +370,14 @@
+   // If the host had somehow finished loading, then we'd miss the notification
+   // and not show.  This seems to happen in single-process mode.
+   if (host_->has_loaded_once()) {
++#if BUILDFLAG(IS_OHOS)
++    if (IsPhonePopup()) {
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(&ExtensionPopup::ShowBubble,
++                                    deferred_close_weak_ptr_factory_.GetWeakPtr()));
++      return;
++    }
++#endif
+     ShowBubble();
+   } else {
+     // Wait to show the popup until the contained host finishes loading.
+@@ -326,6 +386,18 @@
+ }
+ 
+ void ExtensionPopup::ShowBubble() {
++#if BUILDFLAG(IS_OHOS)
++  if (IsPhonePopup()) {
++    if (!host_ || !GetWidget() || GetWidget()->IsClosed()) {
++      return;
++    }
++    if (!anchor_widget() || !anchor_widget()->IsActive() || !GetAnchorView() ||
++        GetAnchorView()->GetVisibleBounds().IsEmpty()) {
++      CloseDeferredIfNecessary();
++      return;
++    }
++  }
++#endif
+   // Don't show the popup if there are visible security dialogs. This protects
+   // the security dialogs from spoofing.
+   if (extensions::SecurityDialogTracker::GetInstance()
+--- a/chrome/browser/ui/views/extensions/extension_popup.h
++++ b/chrome/browser/ui/views/extensions/extension_popup.h
+@@ -8,6 +8,7 @@
+ #include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
++#include "build/build_config.h"
+ #include "chrome/browser/ui/extensions/extension_popup_types.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+@@ -78,6 +79,10 @@
+       const views::SizeBounds& available_size) const override;
+   void AddedToWidget() override;
+   views::View* GetInitiallyFocusedView() override;
++#if BUILDFLAG(IS_OHOS)
++  gfx::Rect GetBubbleBounds() override;
++  void OnAnchorBoundsChanged() override;
++#endif
+ 
+   // views::WidgetObserver:
+   void OnWidgetDestroying(views::Widget* widget) override;
+@@ -125,6 +130,11 @@
+   // Shows the bubble, focuses its content, and registers listeners.
+   void ShowBubble();
+ 
++#if BUILDFLAG(IS_OHOS)
++  bool IsPhonePopup() const;
++  gfx::Size phone_max_size_;
++#endif
++
+   // Closes the bubble unless if there is
+   //   1. an attached DevTools inspection window, or
+   //   2. an open web dialog, e.g. JS alert.

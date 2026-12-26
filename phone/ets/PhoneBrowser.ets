@@ -63,7 +63,7 @@ import { PhoneSiteDialog, SiteDialogModel, SiteDialogAnswer, PhoneMenuAction, Ph
 import { PhoneImagePreview, PhoneImagePreviewInfo, phoneImageContext, PHONE_IMAGE_PREVIEW_COMMAND } from './PhoneImagePreview';
 import { PhoneNotificationDialog, PhoneSigninAccount, PhoneSigninPage, PhoneSigninSheet } from './PhoneSignin';
 import { PhoneHistoryPage, HistoryNotice } from './PhoneHistory';
-import { ExtensionReply, PhoneExtensions } from './PhoneExtensions';
+import { extensionError, ExtensionReply, PhoneExtensionPanel, PhoneExtensions } from './PhoneExtensions';
 import { PhoneLibrary, LibraryReply, LibraryRow, nextLibraryRequest } from './PhoneLibrary';
 import { WebWindow, WebNodeHandleWindow } from 'web_engine';
 import { BrowserStartupState } from 'web_engine/src/main/ets/utils/BrowserStartupRequest';
@@ -831,6 +831,8 @@ struct PhoneBrowser {
   private readonly voiceCapable: boolean = canIUse('SystemCapability.AI.SpeechRecognizer') &&
     canIUse('SystemCapability.Multimedia.Audio.Capturer');
   @State extensionReply: ExtensionReply = { request: '', status: '' };
+  @State extensionSheet: boolean = false;
+  private extensionRun: string = '';
   @State pageActionMessage: string = '';
   @State pageActionButton: string = '';
   @State feedbackSequence: number = 0;
@@ -1025,6 +1027,11 @@ struct PhoneBrowser {
     listeners.set(this.widget, (state: BrowserState) => {
       if (state.extensionReply) {
         this.extensionReply = state.extensionReply;
+        if (this.extensionRun && state.extensionReply.request === this.extensionRun) {
+          this.extensionRun = '';
+          const error = extensionError(state.extensionReply.status);
+          if (error) { this.showNotice(error); }
+        }
         return;
       }
       if (state.downloadCount !== undefined) {
@@ -3459,13 +3466,14 @@ struct PhoneBrowser {
     if (this.largeScreen && (this.shortcutAction === '添加到书签' ||
         (this.shortcutAction === '打开新的标签页' && this.stripHeight() > 0))) { return false; }
     if (this.shortcutAction === '打开新的标签页') { return true; }
-    return this.canSharePage() && (!this.privateMode || this.shortcutAction !== '翻译');
+    return this.canSharePage() && (!this.privateMode || !['翻译', '扩展程序'].includes(this.shortcutAction));
   }
 
   private shortcutIcon(): Resource {
     if (this.shortcutAction === '打开新的标签页') { return $r('app.media.phone_add'); }
     if (this.shortcutAction === '添加到书签') { return this.bookmarkIcon(); }
     if (this.shortcutAction === '翻译') { return $r('app.media.phone_menu_translate'); }
+    if (this.shortcutAction === '扩展程序') { return $r('app.media.phone_menu_extensions'); }
     return $r('app.media.phone_share');
   }
 
@@ -3485,6 +3493,7 @@ struct PhoneBrowser {
     }
     else if (this.shortcutAction === '添加到书签') { this.action('bookmark'); }
     else if (this.shortcutAction === '翻译') { this.action('translate'); }
+    else if (this.shortcutAction === '扩展程序') { this.openExtensions(); }
     else { this.sharePage(); }
   }
 
@@ -6298,6 +6307,7 @@ struct PhoneBrowser {
             this.menuItem($r('app.media.phone_menu_bookmarks'), '书签', () => this.openManager('chrome://bookmarks/'))
             if (!this.privateMode) {
               this.menuItem($r('app.media.phone_menu_recent'), '最近打开的标签页', () => this.openExtra('最近打开的标签页'))
+              this.menuItem($r('app.media.phone_menu_extensions'), '扩展程序', () => this.openExtensions())
             }
             if (!this.nativeScene() && (this.currentUrl || this.canSharePage())) {
               this.menuDivider()
@@ -6345,6 +6355,24 @@ struct PhoneBrowser {
         .shadow({ radius: 6, color: '#30000000', offsetY: 2 }).margin({ top: (this.tabSheet ? this.topInset : this.toolbarTop()) + 6, right: 6, bottom: (!this.tabSheet && this.toolbarAtBottom()) ? 6 : 0 })
         .transition(menuTransition(!this.tabSheet && this.toolbarAtBottom()))
     }.width('100%').height('100%').transition(TransitionEffect.IDENTITY)
+  }
+
+  private openExtensions(): void {
+    this.menuOpen = false;
+    if (this.privateMode || this.tabSheet || this.vaultRequest) { return; }
+    this.extensionSheet = true;
+  }
+
+  @Builder
+  extensionPanel() {
+    PhoneExtensionPanel({ reply: this.extensionReply,
+      send: (value: string) => this.send('phoneExtensions', value),
+      run: (request: string, command: string) => {
+        this.extensionSheet = false;
+        this.extensionRun = request;
+        this.send('phoneExtensions', command);
+      },
+      manage: () => { this.extensionSheet = false; this.openManager('chrome://extensions/'); } })
   }
 
   private extraPage(): boolean {
@@ -9110,6 +9138,9 @@ struct PhoneBrowser {
           if (event.reason === DismissReason.PRESS_BACK && this.sitePane) { this.sitePane = ''; }
           else { event.dismiss(); }
         }
+      })
+      Column().width(0).height(0).accessibilityLevel('no').bindSheet($$this.extensionSheet, this.extensionPanel(), {
+        height: SheetSize.FIT_CONTENT, dragBar: true, showClose: false, backgroundColor: this.colors.ntp
       })
       Column().width(0).height(0).accessibilityLevel('no').bindSheet($$this.translationPicker, this.translationOptions(), {
         height: SheetSize.LARGE, dragBar: true, showClose: false, backgroundColor: this.colors.module
