@@ -12,13 +12,20 @@ const logic = stripTypeScriptTypes(source.slice(0, source.indexOf('  build() {')
   .replace(/@\w+(\('[^']*'\))?/g, '') + '}\nnew PhoneExtensions()');
 const item = { id: 'a'.repeat(32), name: '示例', version: '1.0', state: 'enabled', canToggle: true, canRemove: true };
 
+const folder = 'file://docs/storage/Users/currentUser/Download/ubol';
+const settled = () => new Promise(resolve => setImmediate(resolve));
+
 function fixture(visible = true) {
-  const sent = [], dialogs = [], timers = new Map();
+  const sent = [], dialogs = [], timers = new Map(), picks = [];
   let serial = 0, timer = 0, dismissed = 0;
   const sheet = runInNewContext(logic, {
     util: { generateRandomUUID: cache => { assert.equal(cache, true); return `request-${++serial}`; } },
     setTimeout(fn, ms) { assert.ok(ms > 0); timers.set(++timer, fn); return timer; },
     clearTimeout(id) { timers.delete(id); },
+    fileUri: { FileUri: class { constructor(uri) { this.path = decodeURIComponent(uri.slice('file://docs'.length)); } } },
+    picker: { DocumentSelectMode: { FOLDER: 1 }, DocumentSelectOptions: class {}, DocumentViewPicker: class {
+      select(options) { return new Promise((resolve, reject) => picks.push({ options, resolve, reject })); }
+    } },
   });
   Object.assign(sheet, {
     visible, reply: { request: '', status: '' }, send: value => sent.push(JSON.parse(value)), dismiss: () => dismissed++,
@@ -29,7 +36,7 @@ function fixture(visible = true) {
     sheet.reply = { request: sent.at(-1).request, status: 'ok', items: [{ ...item }], ...overrides };
     sheet.receive();
   }
-  return { sheet, sent, dialogs, timers, reply, dismissed: () => dismissed };
+  return { sheet, sent, dialogs, timers, picks, reply, dismissed: () => dismissed };
 }
 
 test('row permissions and uninstall confirmation apply only to the displayed item', () => {
@@ -97,4 +104,93 @@ test('timeouts invalidate a snapshot and only a fresh list enables actions', () 
   assert.equal(sent.at(-1).operation, 'list');
   reply({ status: 'unavailable', items: undefined });
   assert.equal(sheet.view.items, undefined);
+});
+
+const developer = { developerMode: true, canChangeDeveloperMode: true, canInstall: true };
+const review = { token: 'token-1', name: '示例', version: '1.0', id: item.id, warnings: ['读取网页'] };
+
+test('developer mode asks before enabling and respects management', () => {
+  const { sheet, sent, dialogs, reply, picks } = fixture();
+  reply({ developerMode: false, canChangeDeveloperMode: false, canInstall: false });
+  sheet.developerMode(true);
+  sheet.pickFolder();
+  assert.equal(dialogs.length + picks.length, 0);
+  sheet.refresh();
+  reply({ ...developer, developerMode: false });
+  sheet.developerMode(true);
+  assert.equal(sent.length, 2);
+  dialogs[0].secondaryButton.action();
+  assert.deepEqual(sent[2], { operation: 'setDeveloperMode', request: 'request-3', enabled: true });
+  reply(developer);
+  sheet.developerMode(false);
+  assert.equal(dialogs.length, 1);
+  assert.equal(sent[3].enabled, false);
+});
+
+test('a picked folder is reviewed while the picker hides the page and approved once', async () => {
+  const { sheet, sent, picks, reply } = fixture();
+  reply(developer);
+  sheet.pickFolder();
+  sheet.pickFolder();
+  assert.equal(picks.length, 1);
+  assert.equal(picks[0].options.selectMode, 1);
+  sheet.visible = false;
+  sheet.visibilityChanged();
+  picks[0].resolve([folder]);
+  await settled();
+  sheet.visible = true;
+  sheet.visibilityChanged();
+  assert.deepEqual(sent[1], { operation: 'reviewUnpacked', request: 'request-2',
+    path: '/storage/Users/currentUser/Download/ubol', confirmed: true });
+  reply({ ...developer, review });
+  sheet.toggle(sheet.view.items[0], false);
+  sheet.refresh();
+  assert.equal(sent.length, 2);
+  sheet.decide(true);
+  sheet.decide(true);
+  assert.deepEqual(sent.slice(2), [{ operation: 'confirmInstall', request: 'request-3', token: 'token-1', confirmed: true }]);
+});
+
+test('declining, leaving and malformed reviews never install', async () => {
+  for (const leave of [sheet => sheet.decide(false), sheet => sheet.aboutToDisappear(),
+    sheet => { sheet.visible = false; sheet.visibilityChanged(); }]) {
+    const { sheet, sent, picks, reply } = fixture();
+    reply(developer);
+    sheet.pickFolder();
+    picks[0].resolve([folder]);
+    await settled();
+    reply({ ...developer, review });
+    leave(sheet);
+    sheet.decide(true);
+    assert.deepEqual(sent.slice(2), [{ operation: 'cancelReview', request: 'request-3', token: 'token-1' }]);
+  }
+  const { sheet, picks, reply } = fixture();
+  reply(developer);
+  sheet.pickFolder();
+  picks[0].resolve([folder]);
+  await settled();
+  reply({ ...developer, review: { ...review, warnings: undefined } });
+  assert.equal(sheet.review, undefined);
+  assert.match(sheet.message, /无法核对/);
+});
+
+test('only one document folder is accepted from the picker', async () => {
+  for (const [uris, message] of [[[], ''], [['file://media/Photo/1'], '请选择'], [[folder + '/..'], '请选择'],
+    [[folder + '%2f..'], '请选择'], [[folder + '?a'], '请选择'], [['file://docs/storage/Users/currentUser/'], '请选择']]) {
+    const { sheet, sent, picks, reply } = fixture();
+    reply(developer);
+    sheet.pickFolder();
+    picks[0].resolve(uris);
+    await settled();
+    assert.equal(sent.length, 1, uris[0]);
+    assert.ok(message ? sheet.message.includes(message) : !sheet.message);
+    assert.ok(sheet.canInstall());
+  }
+  const { sheet, sent, picks, reply } = fixture();
+  reply(developer);
+  sheet.pickFolder();
+  sheet.aboutToDisappear();
+  picks[0].resolve([folder]);
+  await settled();
+  assert.equal(sent.length, 1);
 });
