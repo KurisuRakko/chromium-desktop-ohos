@@ -2006,7 +2006,7 @@ struct PhoneBrowser {
   }
 
   private secondarySurface(scene: string): ResourceColor {
-    if (scene === 'settings' || scene === 'downloadSettings' || scene === '帮助和反馈') { return this.colors.ntp; }
+    if (scene === 'settings' || scene === 'downloadSettings' || scene === 'extensions' || scene === '帮助和反馈') { return this.colors.ntp; }
     if (scene === 'bookmarks' || scene === 'history' || scene === 'clearData') {
       return this.colors.bookmarkSurface;
     }
@@ -2017,7 +2017,7 @@ struct PhoneBrowser {
     if (this.signinStage || this.signinSheet || this.library === '最近打开的标签页') { return this.colors.module; }
     if (this.library === 'bookmarks' || this.library === 'history' || this.library === 'clearData') { return this.colors.bookmarkSurface; }
     if (this.tabSheet) { return this.colors.toolbar; }
-    if (this.library === 'settings' || this.library === '帮助和反馈') { return this.colors.ntp; }
+    if (this.library === 'settings' || this.library === 'extensions' || this.library === '帮助和反馈') { return this.colors.ntp; }
     if (this.showStartPage && !this.library && !this.editing && !this.privateMode) {
       return this.ntpSurface();
     }

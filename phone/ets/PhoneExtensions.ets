@@ -1,5 +1,6 @@
 import { util } from '@kit.ArkTS';
-import { PhoneActionButton, PreferenceValue, PreferenceSwitch } from './PhonePreference';
+import { PhonePageScroll } from './PhoneMotion';
+import { PhoneActionButton, PreferenceGroup, PreferenceHeading, PreferenceRow, PreferenceSwitch, PreferenceValue } from './PhonePreference';
 import { PhoneColors } from './PhoneThemeColors';
 
 export interface PhoneExtension {
@@ -155,19 +156,19 @@ export struct PhoneExtensions {
   }
   private remove(item: PhoneExtension): void {
     if (!this.idle() || !this.view.items?.includes(item) || !item.canRemove) { return; }
-    this.confirm('移除扩展程序？', '将从此设备中移除“' + item.name + '”。扩展程序数据也可能一并删除。',
+    this.confirm('移除扩展程序？', '将从此设备中移除“' + item.name + '”及其数据。',
       '移除', { operation: 'uninstall', id: item.id, confirmed: true });
   }
-  private detail(item: PhoneExtension): string {
+  private stateLabel(item: PhoneExtension): string {
     switch (item.state) {
-      case 'enabled': return '已启用 · 版本 ' + item.version;
-      case 'disabled': return '已停用 · 版本 ' + item.version;
-      case 'terminated': return '已停止 · 版本 ' + item.version;
-      default: return '受限制 · 版本 ' + item.version;
+      case 'enabled': return '已启用';
+      case 'disabled': return '已停用';
+      case 'terminated': return '已停止运行';
+      default: return '已被阻止';
     }
   }
   private warningText(messages: string[]): string {
-    return messages.length ? messages.join('\n') : 'Chromium 没有列出权限警告。这不表示扩展程序没有权限。';
+    return messages.length ? messages.join('\n') : '此扩展程序未申请需要特别提示的权限';
   }
 
   build() {
@@ -180,47 +181,55 @@ export struct PhoneExtensions {
         PhoneActionButton({ source: $r('app.media.phone_refresh'), label: '刷新', available: this.idle(),
           activate: () => this.refresh() })
       }.width('100%').padding({ left: this.inTab ? 16 : 4, right: 4 }).height(56)
-      if (this.pending || this.message) {
-        Text(this.pending ? '正在处理…' : this.message).fontSize(14).fontColor(this.colors.subtle)
-          .width('100%').padding({ left: 16, right: 16, bottom: 8 })
+      if (this.message) {
+        Text(this.message).width('100%').fontSize(14).lineHeight(20).fontColor(this.colors.subtle)
+          .padding({ left: 32, right: 32, top: 8, bottom: 8 })
       }
-      if (this.view.items) {
-        if (!this.view.items.length) {
-          Text('尚未安装 MV3 扩展程序').fontSize(14).fontColor(this.colors.subtle)
-            .margin({ top: 32 }).width('100%').textAlign(TextAlign.Center)
-        }
-        List() {
-          ForEach(this.view.items, (item: PhoneExtension) => {
-            ListItem() {
-              Column() {
-                PreferenceSwitch({ label: item.name, detail: this.detail(item), isOn: item.state === 'enabled',
-                  available: this.idle() && item.canToggle && item.state !== 'blocked',
-                  change: (on: boolean) => this.toggle(item, on) })
-                Text(item.source).fontSize(13).fontColor(this.colors.subtle).width('100%')
-                  .padding({ left: 16, right: 16, top: 2 })
-                Row() {
-                  Button(this.detailsId === item.id ? '收起详情' : '详情').fontSize(14).fontColor(this.colors.accent)
-                    .backgroundColor(Color.Transparent).enabled(this.idle()).onClick(() => this.details(item))
-                  Blank()
-                  if (item.canRemove) {
-                    Button('移除').fontSize(14).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
-                      .accessibilityText('移除' + item.name).enabled(this.idle()).onClick(() => this.remove(item))
-                  }
-                }.width('100%').padding({ left: 12, right: 12 })
-                if (this.detailsId === item.id) {
-                  Column({ space: 8 }) {
-                    PreferenceValue({ label: '扩展程序 ID', detail: item.id })
-                    PreferenceValue({ label: '安装来源', detail: item.source })
-                    Text('权限提示').fontSize(16).fontColor(this.colors.ink).width('100%')
-                    Text(this.warningText(item.warnings)).fontSize(14).fontColor(this.colors.subtle).width('100%')
-                  }.width('100%').padding(16)
-                }
-                Divider().color(this.colors.outline)
-              }.width('100%')
+      Column() {
+        PhonePageScroll({ endInset: this.bottomInset }) {
+          Column() {
+            if (this.view.items) {
+              this.installed()
+            } else if (this.pending) {
+              LoadingProgress().width(32).height(32).color(this.colors.accent).margin({ top: 48 })
+                .accessibilityText('正在加载扩展程序')
             }
-          }, (item: PhoneExtension) => this.view.request + item.id)
-        }.width('100%').layoutWeight(1)
+          }.width('100%').padding({ bottom: 16 })
+        }
+      }.width('100%').layoutWeight(1)
+    }.width('100%').height('100%')
+  }
+
+  // Read the state here. By-value builder parameters do not follow updates.
+  @Builder
+  installed() {
+    if (this.view.items?.length) {
+      PreferenceHeading({ label: '已安装' })
+      PreferenceGroup() {
+        ForEach(this.view.items, (item: PhoneExtension) => {
+          PreferenceRow({ label: item.name, summary: this.stateLabel(item) + ' · ' + item.version,
+            highlighted: this.detailsId === item.id, open: () => this.details(item) })
+          if (this.detailsId === item.id) { this.controls(item) }
+        }, (item: PhoneExtension) => this.view.request + item.id)
       }
-    }.width('100%').height('100%').padding({ bottom: this.bottomInset })
+    } else {
+      Column({ space: 8 }) {
+        Text('尚未安装扩展程序').fontSize(18).lineHeight(24).fontWeight(FontWeight.Medium).fontColor(this.colors.ink)
+        Text('仅显示采用 Manifest V3 的扩展程序。').fontSize(14).lineHeight(20).fontColor(this.colors.subtle)
+      }.width('100%').padding({ left: 32, right: 32, top: 64 })
+    }
+  }
+
+  @Builder
+  controls(item: PhoneExtension) {
+    PreferenceSwitch({ label: '启用', isOn: item.state === 'enabled',
+      detail: item.canToggle ? '' : '此扩展程序的状态无法在此处更改',
+      available: this.idle() && item.canToggle, change: (on: boolean) => this.toggle(item, on) })
+    PreferenceValue({ label: '权限', detail: this.warningText(item.warnings) })
+    PreferenceValue({ label: '来源', detail: item.source })
+    PreferenceValue({ label: 'ID', detail: item.id })
+    if (item.canRemove) {
+      PreferenceRow({ label: '移除扩展程序', open: () => this.remove(item) })
+    }
   }
 }
