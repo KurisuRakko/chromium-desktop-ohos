@@ -19,6 +19,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/supervised_user/supervised_user_browser_utils.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/ohos/phone_extension_install.h"
 #include "chrome/browser/ui/ohos/phone_extension_policy.h"
 #include "components/prefs/pref_service.h"
 #include "extensions/browser/disable_reason.h"
@@ -28,6 +29,7 @@
 #include "extensions/browser/extension_system.h"
 #include "extensions/browser/management_policy.h"
 #include "extensions/browser/uninstall_reason.h"
+#include "extensions/common/constants.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_set.h"
 #include "extensions/common/manifest.h"
@@ -36,7 +38,6 @@
 #include "extensions/common/permissions/permissions_data.h"
 
 namespace chrome::phone_extensions {
-namespace {
 
 using extensions::Extension;
 using extensions::ExtensionPrefs;
@@ -62,6 +63,19 @@ bool Available(Profile* profile) {
          ExtensionRegistry::Get(profile) && ExtensionPrefs::Get(profile);
 }
 
+base::ListValue Warnings(const extensions::PermissionMessages& messages) {
+  base::ListValue warnings;
+  for (const auto& message : messages) {
+    warnings.Append(base::UTF16ToUTF8(message.message()));
+    for (const auto& detail : message.submessages()) {
+      warnings.Append(base::UTF16ToUTF8(u"    • " + detail));
+    }
+  }
+  return warnings;
+}
+
+namespace {
+
 bool IsUserExtension(const Extension& extension) {
   const auto location = extension.location();
   return IsManageable(extension.manifest_version(), extension.is_extension(),
@@ -78,6 +92,32 @@ struct Controls {
   bool can_toggle;
   bool can_remove;
 };
+
+bool SafeToRemove(Profile* profile, const Extension& extension) {
+  const auto& path = extension.path();
+  if (!IsCleanPath(path.value()) || !IsExtensionId(extension.id())) {
+    return false;
+  }
+  auto* registrar = ExtensionRegistrar::Get(profile);
+  if (extension.location() == extensions::mojom::ManifestLocation::kUnpacked) {
+    const auto root = profile->GetPath().AppendASCII(
+        extensions::kUnpackedInstallDirectoryName);
+    if (path.DirName() != root) {
+      return true;
+    }
+    const auto record = ExtensionPrefs::Get(profile)->GetInstalledExtensionInfo(
+        extension.id());
+    return root == registrar->unpacked_install_directory() &&
+           IsDirectChild(root.value(), path.value()) && record &&
+           record->extension_location == extension.location() &&
+           record->extension_path == path;
+  }
+  // The registrar deletes the entire parent of a packed version.
+  const auto& root = registrar->install_directory();
+  return root ==
+             profile->GetPath().AppendASCII(extensions::kInstallDirectoryName) &&
+         path.DirName() == root.AppendASCII(extension.id());
+}
 
 Controls GetControls(Profile* profile, const Extension& extension) {
   auto* registry = ExtensionRegistry::Get(profile);
@@ -102,7 +142,8 @@ Controls GetControls(Profile* profile, const Extension& extension) {
                 ExtensionPrefs::Get(profile)->HasOnlyDisableReason(
                     id, DISABLE_USER_ACTION));
   return {state, toggle,
-          modify && !policy->MustRemainInstalled(&extension, nullptr)};
+          modify && !policy->MustRemainInstalled(&extension, nullptr) &&
+              SafeToRemove(profile, extension)};
 }
 
 std::string_view Source(const Extension& extension) {
@@ -117,31 +158,31 @@ std::string_view Source(const Extension& extension) {
              : "浏览器安装";
 }
 
-base::ListValue Warnings(const extensions::PermissionMessages& messages) {
-  base::ListValue warnings;
-  for (const auto& message : messages) {
-    warnings.Append(base::UTF16ToUTF8(message.message()));
-    for (const auto& detail : message.submessages()) {
-      warnings.Append(base::UTF16ToUTF8(u"    • " + detail));
-    }
-  }
-  return warnings;
-}
-
 void Respond(base::WeakPtr<Profile> profile,
              base::WeakPtr<BrowserWindowInterface> window,
              std::string request,
              Reply reply,
-             std::string_view status) {
-  if (!profile || !window || window->IsDeleteScheduled()) {
+             std::string_view status,
+             base::DictValue review) {
+  if (!profile || !window || window->IsDeleteScheduled() ||
+      window->GetProfile() != profile.get()) {
     return;
   }
   base::DictValue result;
   result.Set("request", std::move(request));
-  if (!Available(profile.get())) {
+  const bool available = Available(profile.get());
+  result.Set("developerMode", available && DeveloperMode(profile.get()));
+  result.Set("canChangeDeveloperMode",
+             available && CanChangeDeveloperMode(profile.get()));
+  result.Set("canInstall", available && CanInstall(profile.get()) &&
+                               !InstallBusy(profile.get()));
+  if (!available) {
     result.Set("status", "unavailable");
   } else {
     result.Set("status", status);
+    if (!review.empty()) {
+      result.Set("review", std::move(review));
+    }
     base::ListValue items;
     for (const auto& extension :
          ExtensionRegistry::Get(profile.get())->GenerateInstalledExtensionsSet()) {
@@ -170,6 +211,16 @@ std::string_view Change(Profile* profile,
                         const base::DictValue& command,
                         std::string_view operation) {
   const auto enabled = command.FindBool("enabled");
+  if (operation == "setDeveloperMode") {
+    if (command.size() != 3 || !enabled) {
+      return "invalid";
+    }
+    if (!CanChangeDeveloperMode(profile)) {
+      return "forbidden";
+    }
+    extensions::util::SetDeveloperModeForProfile(profile, *enabled);
+    return DeveloperMode(profile) == *enabled ? "ok" : "forbidden";
+  }
   const auto* id = command.FindString("id");
   const bool remove = operation == "uninstall";
   if (command.size() != 4 || !id || !IsExtensionId(*id) ||
@@ -215,6 +266,9 @@ void Handle(BrowserWindowInterface* browser,
     return;
   }
   auto* profile = browser->GetProfile();
+  if (!profile) {
+    return;
+  }
   const auto data = base::JSONReader::ReadDict(command, base::JSON_PARSE_RFC);
   const auto* request = data ? data->FindString("request") : nullptr;
   if (!request || !base::Uuid::ParseCaseInsensitive(*request).is_valid()) {
@@ -224,18 +278,25 @@ void Handle(BrowserWindowInterface* browser,
                                browser->GetWeakPtr(), *request,
                                std::move(reply));
   const auto* operation = data->FindString("operation");
-  if (!Available(profile)) {
-    std::move(finish).Run("unavailable");
+  if (operation && (*operation == "cancelReview" ||
+                    *operation == "confirmInstall")) {
+    HandleInstall(browser, *data, *operation, std::move(finish));
+  } else if (!Available(profile)) {
+    std::move(finish).Run("unavailable", {});
   } else if (!operation) {
-    std::move(finish).Run("invalid");
+    std::move(finish).Run("invalid", {});
   } else if (*operation == "list") {
-    std::move(finish).Run(data->size() == 2 ? "ok" : "invalid");
+    std::move(finish).Run(data->size() == 2 ? "ok" : "invalid", {});
+  } else if (InstallBusy(profile)) {
+    std::move(finish).Run("busy", {});
+  } else if (*operation == "reviewUnpacked") {
+    HandleInstall(browser, *data, *operation, std::move(finish));
   } else {
     const auto status = Change(profile, *data, *operation);
     if (status == "ok") {
       profile->GetPrefs()->CommitPendingWrite();
     }
-    std::move(finish).Run(status);
+    std::move(finish).Run(status, {});
   }
 }
 

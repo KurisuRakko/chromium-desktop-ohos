@@ -3,9 +3,41 @@
 
 namespace {
 using chrome::phone_extensions::CanToggle;
+using chrome::phone_extensions::FitsCopyLimits;
+using chrome::phone_extensions::IsDirectChild;
+using chrome::phone_extensions::IsDocumentDirectory;
 using chrome::phone_extensions::IsExtensionId;
 using chrome::phone_extensions::IsManageable;
 
+static_assert(IsDocumentDirectory("/storage/Users/currentUser/我的扩展"));
+static_assert(IsDocumentDirectory("/storage/Users/100/Download/test"));
+static_assert(!IsDocumentDirectory("/storage/Users/100"));
+static_assert(!IsDocumentDirectory("/storage/Users/100/"));
+static_assert(!IsDocumentDirectory("/storage/Users/other/dir"));
+static_assert(!IsDocumentDirectory("/storage/Users//dir"));
+static_assert(!IsDocumentDirectory("/storage/Users/100/../dir"));
+static_assert(!IsDocumentDirectory("/storage/Users/100/dir/."));
+static_assert(!IsDocumentDirectory("/storage/Users/100/a//b"));
+static_assert(!IsDocumentDirectory("/storage/Users/100/a\\b"));
+static_assert(!IsDocumentDirectory("/storage/Users/100/a\nb"));
+static_assert(!IsDocumentDirectory(
+    std::string_view("/storage/Users/100/a\0b", 22)));
+static_assert(!IsDocumentDirectory("/data/storage/Users/100/dir"));
+static_assert(IsDirectChild("/root/unpacked", "/root/unpacked/phone-123"));
+static_assert(!IsDirectChild("", "/root"));
+static_assert(!IsDirectChild("/root", "/root"));
+static_assert(!IsDirectChild("/root", "/root/"));
+static_assert(!IsDirectChild("/root", "/root2/dir"));
+static_assert(!IsDirectChild("/root", "/root/.."));
+static_assert(!IsDirectChild("/root", "/root/dir/nested"));
+static_assert(!IsDirectChild("/root/..", "/root/../dir"));
+constexpr uint64_t limit = 256 * 1024 * 1024;
+static_assert(FitsCopyLimits(10000, limit - 1, 1));
+static_assert(FitsCopyLimits(10000, limit, 0));
+static_assert(!FitsCopyLimits(10001, 0, 0));
+static_assert(!FitsCopyLimits(1, limit, 1));
+static_assert(!FitsCopyLimits(1, limit + 1, 0));
+static_assert(!FitsCopyLimits(1, 1, UINT64_MAX));
 static_assert(IsManageable(3, true, false, false));
 static_assert(!IsManageable(2, true, false, false));
 static_assert(!IsManageable(3, false, false, false));
