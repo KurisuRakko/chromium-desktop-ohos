@@ -13,6 +13,10 @@
       "value": "用于在地址栏打开您选择的链接或搜索文字，以及允许您授权的网站读取剪贴板。"
     },
     {
+      "name": "phone_video_permission",
+      "value": "用于将下载的视频保存到相册"
+    },
+    {
       "name": "phone_cable_permission",
       "value": "用于确认扫描通行密钥二维码的设备就在附近。"
     },

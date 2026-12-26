@@ -13,6 +13,10 @@
       "value": "Read copied text and links you select in the address bar and let websites you allow access the clipboard."
     },
     {
+      "name": "phone_video_permission",
+      "value": "Save downloaded videos to Gallery."
+    },
+    {
       "name": "phone_cable_permission",
       "value": "Use Bluetooth to check that the device scanning the passkey QR code is nearby."
     },

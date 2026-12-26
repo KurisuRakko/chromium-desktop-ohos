@@ -264,6 +264,7 @@ export function searchSettings(query: string, state: SettingsSearchState): Setti
     index.add('语言', '不询问是否翻译这些语言', '', '一律不翻译');
   }
   index.add('下载内容', '下载内容保存位置');
+  index.add('下载内容', '自动将视频保存到相册', '下载完成后，在相册中另存一份');
   index.rows('关于 Chromium', ['应用版本', '内核版本', '操作系统']);
   index.link('关于 Chromium', '法律信息', '开源许可和服务条款');
   index.rows('法律信息', ['开源许可', 'Google 服务条款', 'Google 隐私权政策']);

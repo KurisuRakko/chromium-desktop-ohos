@@ -46,6 +46,7 @@ import { PhoneTabPreviews, SavedTabPreview } from './PhoneTabPreviews';
 import { PhoneDownloadTask } from './PhoneDownloadTask';
 import lazy { PhonePdf } from './PhonePdf';
 import lazy { PhoneDownloadFeedback, PhoneDownloads } from './PhoneDownloads';
+import { PhoneVideoSaver } from './PhoneVideoSaver';
 import lazy { PrivateFillChannel, PrivateForm, PRIVATE_LOGIN_SCRIPT } from './PhonePrivateFill';
 import lazy { PhonePrivateTab, PRIVATE_START, privateDestination, privateSearchDestination } from './PhonePrivateTab';
 import { HomeTheme, Palette, PALETTES, PhoneCustomization, ThemePane, ThemeTile, themeParent } from './PhoneCustomization';
@@ -300,6 +301,7 @@ interface BrowserState extends PhoneSiteDetails {
   downloadId?: string;
   downloadHost?: string;
   downloadBytes?: number;
+  downloadVideo?: string;
   desktopSite?: boolean;
   loading?: boolean;
   privateProfile?: boolean;
@@ -437,6 +439,7 @@ PersistentStorage.persistProp('phoneShowHome', true);
 PersistentStorage.persistProp('phonePrivateLock', false);
 PersistentStorage.persistProp('phoneGoogleBiometrics', true);
 PersistentStorage.persistProp('phoneShowZoom', false);
+PersistentStorage.persistProp('phoneSaveVideos', false);
 PersistentStorage.persistProp('phoneCustomHome', '');
 PersistentStorage.persistProp('phoneToolbarShortcutEnabled', false);
 PersistentStorage.persistProp('phoneToolbarShortcutAction', '分享此页');
@@ -677,6 +680,8 @@ struct PhoneBrowser {
   private lastToolbarInset: number = -1;
   @State zoom: number = 100;
   @StorageLink('phoneShowZoom') showZoom: boolean = false;
+  @StorageLink('phoneSaveVideos') saveVideos: boolean = false;
+  private videoSaver?: PhoneVideoSaver;
   @State zoomPanel: boolean = false;
   @State siteZoom: number = 100;
   @State zoomOrigin: string = '';
@@ -1203,6 +1208,7 @@ struct PhoneBrowser {
         const size = bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' :
           bytes >= 1024 ? (bytes / 1024).toFixed(1) + ' KB' : bytes + ' B';
         this.showPageAction('文件已下载完毕', '打开', '(' + size + ') ' + (state.downloadHost || ''), state.downloadId);
+        if (this.saveVideos && state.downloadVideo) { this.saveVideo(state.downloadVideo); }
         return;
       }
       if (state.hapticTab !== undefined) {
@@ -5076,6 +5082,22 @@ struct PhoneBrowser {
     this.downloadDetail = '';
   }
 
+  private videos(): PhoneVideoSaver {
+    this.videoSaver ??= new PhoneVideoSaver(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    return this.videoSaver;
+  }
+
+  private async setSaveVideos(on: boolean): Promise<void> {
+    this.saveVideos = on && await this.videos().requestPermission();
+    if (on && !this.saveVideos) { this.showNotice('未获得相册权限，无法自动保存视频'); }
+  }
+
+  private async saveVideo(path: string): Promise<void> {
+    const result = await this.videos().save(path);
+    if (result === 'denied') { this.showNotice('未获得相册权限，视频仅保存在下载内容中'); }
+    if (result === 'failed') { this.showNotice('未能将视频保存到相册，可在下载内容中查看'); }
+  }
+
   private showPageAction(message: string, button: string, detail: string = '', id: string = ''): void {
     this.dismissPageAction();
     if (!this.pageVisible || this.privateMode || this.showingScene('downloads')) { return; }
@@ -8300,6 +8322,8 @@ struct PhoneBrowser {
         } else if (name === '下载内容') {
           PreferenceGroup() {
             PreferenceValue({ label: '下载内容保存位置', detail: this.downloadFolder || '下载' })
+            PreferenceSwitch({ label: '自动将视频保存到相册', detail: '下载完成后，在相册中另存一份', isOn: this.saveVideos,
+              change: (on: boolean) => { this.setSaveVideos(on); } })
           }
         } else if (name === '首页') {
           this.homeSettings()

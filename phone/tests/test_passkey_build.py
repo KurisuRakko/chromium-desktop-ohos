@@ -74,6 +74,7 @@ class PhonePasskeyBuildTest(unittest.TestCase):
                          ['ohos.permission.KEEP_BACKGROUND_RUNNING',
                           'ohos.permission.VIBRATE',
                           'ohos.permission.READ_PASTEBOARD',
+                          'ohos.permission.WRITE_IMAGEVIDEO',
                           'ohos.permission.ACCESS_BLUETOOTH',
                           'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY',
                           internet['name']])

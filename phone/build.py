@@ -211,6 +211,7 @@ def main():
                        ('ets/PhoneHistory.ets', 'chromium/src/main/ets/pages/PhoneHistory.ets'),
                        ('ets/PhoneDownloadTask.ets', 'chromium/src/main/ets/pages/PhoneDownloadTask.ets'),
                        ('ets/PhoneDownloads.ets', 'chromium/src/main/ets/pages/PhoneDownloads.ets'),
+                       ('ets/PhoneVideoSaver.ets', 'chromium/src/main/ets/pages/PhoneVideoSaver.ets'),
                        ('ets/PhoneLibrary.ets', 'chromium/src/main/ets/pages/PhoneLibrary.ets'),
                        ('ets/PhoneLayout.ets', 'chromium/src/main/ets/pages/PhoneLayout.ets'),
                        ('ets/PhoneThemeColors.ets', 'chromium/src/main/ets/pages/PhoneThemeColors.ets'),

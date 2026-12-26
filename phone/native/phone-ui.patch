@@ -309,7 +309,7 @@
    }
 --- a/chrome/browser/ui/ohos/execute_command_singleton.cc
 +++ b/chrome/browser/ui/ohos/execute_command_singleton.cc
-@@ -2,17 +2,270 @@
+@@ -2,17 +2,271 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
 
@@ -505,6 +505,7 @@
 +#include "components/search_engines/util.h"
 +#include "net/base/filename_util.h"
 +#include "net/base/mime_sniffer.h"
++#include "net/base/mime_util.h"
 +#include "net/base/schemeful_site.h"
 +#include "net/base/url_util.h"
 +#include "services/network/public/cpp/resource_request_body.h"
@@ -580,7 +581,7 @@
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/browser_command_controller.h"
  #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
-@@ -31,10 +284,30 @@
+@@ -31,10 +285,30 @@
  #include "ohos/adapter/file_manager/file_manager_adapter.h"
  #include "ui/aura/window.h"
  #include "ui/aura/window_tree_host.h"
@@ -611,7 +612,7 @@
 
  using namespace ohos::adapter;
 
-@@ -77,6 +350,5643 @@
+@@ -77,6 +351,5649 @@
    StartupBrowserCreator::ProcessCommandLineAlreadyRunning(
        command_line, current_directory, startup_profile_path_info);
  }
@@ -820,6 +821,12 @@
 +  message.Set("downloadId", item->GetGuid());
 +  message.Set("downloadHost", item->GetURL().GetHost());
 +  message.Set("downloadBytes", static_cast<double>(item->GetReceivedBytes()));
++  // Many sites serve videos as application/octet-stream, so trust the name too.
++  const base::FilePath& path = item->GetTargetFilePath();
++  std::string named_type;
++  net::GetWellKnownMimeTypeFromFile(path, &named_type);
++  if (item->GetMimeType().starts_with("video/") || named_type.starts_with("video/"))
++    message.Set("downloadVideo", path.value());
 +  if (auto json = base::WriteJson(message))
 +    ohos::adapter::PublishPhoneBrowserState(widget, std::move(*json));
 +}
@@ -6255,7 +6262,7 @@
  }
 
  // static
-@@ -127,12 +6037,49 @@
+@@ -127,12 +6044,49 @@
 
  void ExecuteCommandSingleton::OnExecute(CommandParameter& param,
                                          std::shared_ptr<CommandResult> result) {
