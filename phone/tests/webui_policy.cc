@@ -7,13 +7,13 @@ using chrome::phone_webui::IsPageHost;
 using chrome::phone_webui::IsNavigationHost;
 
 constexpr bool CheckMobileDestinations() {
-  for (auto name : {"extensions", "extensions-internals", "apps", "app-settings",
+  for (auto name : {"extensions-internals", "apps", "app-settings",
                     "extensions-zero-state", "whats-new", "print", "profile-picker",
                     "tab-search.top-chrome", "webui-browser", "unknown"}) {
     if (IsNavigationHost(name) || IsNativeHost(name))
       return false;
   }
-  for (auto name : {"history", "bookmarks", "settings", "help", "downloads",
+  for (auto name : {"extensions", "history", "bookmarks", "settings", "help", "downloads",
                     "recent-tabs", "password-manager", "new-tab-page",
                     "new-tab-page-third-party", "newtab"}) {
     if (IsNavigationHost(name) || !IsNativeHost(name))

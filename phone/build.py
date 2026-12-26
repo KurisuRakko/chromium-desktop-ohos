@@ -210,6 +210,7 @@ def main():
                        ('ets/PhoneHistory.ets', 'chromium/src/main/ets/pages/PhoneHistory.ets'),
                        ('ets/PhoneDownloadTask.ets', 'chromium/src/main/ets/pages/PhoneDownloadTask.ets'),
                        ('ets/PhoneDownloads.ets', 'chromium/src/main/ets/pages/PhoneDownloads.ets'),
+                       ('ets/PhoneExtensions.ets', 'chromium/src/main/ets/pages/PhoneExtensions.ets'),
                        ('ets/PhoneLibrary.ets', 'chromium/src/main/ets/pages/PhoneLibrary.ets'),
                        ('ets/PhoneLayout.ets', 'chromium/src/main/ets/pages/PhoneLayout.ets'),
                        ('ets/PhoneThemeColors.ets', 'chromium/src/main/ets/pages/PhoneThemeColors.ets'),

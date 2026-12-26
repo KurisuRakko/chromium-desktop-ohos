@@ -86,12 +86,15 @@
  }
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -2181,11 +2181,19 @@
+@@ -2181,11 +2181,25 @@
      sources += [
        "ui/ohos/browser_exit_monitor_ohos.cc",
        "ui/ohos/execute_command_singleton.cc",
 +      "ui/ohos/phone_autofill_view.cc",
 +      "ui/ohos/phone_autofill_view.h",
++      "ui/ohos/phone_extension_policy.h",
++      "ui/ohos/phone_extensions.cc",
++      "ui/ohos/phone_extensions.h",
 +      "ui/ohos/phone_passwords.cc",
 +      "ui/ohos/phone_passwords.h",
 +      "ui/ohos/phone_pdf.cc",
@@ -103,6 +106,9 @@
        "//chrome/browser/ui/ohos:browser_integration_headers",
 +      "//chrome/browser/ui/ohos:phone_theme_colors",
 +      "//components/feed/core/v2:feed_core_v2",
++      "//components/prefs",
++      "//extensions/browser",
++      "//extensions/common",
        "//chrome/browser/captive_portal",
        "//chrome/browser/indigo/onboarding",
        "//chrome/browser/media/router/discovery/access_code:access_code_sink_service",
@@ -290,7 +296,7 @@
    }
 --- a/chrome/browser/ui/ohos/execute_command_singleton.cc
 +++ b/chrome/browser/ui/ohos/execute_command_singleton.cc
-@@ -2,17 +2,260 @@
+@@ -2,17 +2,261 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
 
@@ -311,6 +317,7 @@
 +#include "content/public/browser/security_principal.h"
 +#include "content/public/browser/site_instance.h"
 +#include "chrome/browser/ui/ohos/phone_vault.h"
++#include "chrome/browser/ui/ohos/phone_extensions.h"
 +#include "base/json/json_writer.h"
 +#include "base/json/json_reader.h"
 +#include "base/i18n/case_conversion.h"
@@ -551,7 +558,7 @@
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/browser_command_controller.h"
  #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
-@@ -27,10 +270,28 @@
+@@ -27,10 +271,28 @@
  #include "ohos/adapter/file_manager/file_manager_adapter.h"
  #include "ui/aura/window.h"
  #include "ui/aura/window_tree_host.h"
@@ -580,7 +587,7 @@
 
  using namespace ohos::adapter;
 
-@@ -55,6 +316,5282 @@
+@@ -55,6 +317,5293 @@
  }
  }
 
@@ -1726,6 +1733,7 @@
 +constexpr PhoneNativePage kPhoneNativePages[] = {
 +    {"chrome://history/", "about:blank#phone-history", "历史记录"},
 +    {"chrome://bookmarks/", "about:blank#phone-bookmarks", "书签"},
++    {"chrome://extensions/", "about:blank#phone-extensions", "扩展程序"},
 +    {"chrome://downloads/", "about:blank#phone-downloads", "下载内容"},
 +    {"chrome://recent-tabs/", "about:blank#phone-recent-tabs", "最近打开的标签页"},
 +};
@@ -4489,6 +4497,15 @@
 +    }
 +    return;
 +  }
++  if (action == "phoneExtensions") {
++    phone_extensions::Handle(browser, value, base::BindOnce(
++        [](base::WeakPtr<BrowserWindowInterface> window, int widget, base::DictValue reply) {
++          if (window && !window->IsDeleteScheduled() && widget && PhoneWidget(window.get()) == widget) {
++            SendPhoneMessage(widget, base::DictValue().Set("extensionReply", std::move(reply)));
++          }
++        }, browser->GetWeakPtr(), PhoneWidget(browser)));
++    return;
++  }
 +  auto* tabs = browser->GetTabStripModel();
 +  auto* contents = tabs->GetActiveWebContents();
 +  if (!contents)
@@ -5580,6 +5597,7 @@
 +      // forward a user click within trusted WebUI, without query or fragment.
 +      if (url.SchemeIs(content::kChromeUIScheme) && IsNativeHost(url.host()) &&
 +          !url.has_username() && !url.has_password() && !url.has_port() &&
++          (url.host() != "extensions" || url.spec() == "chrome://extensions/") &&
 +          handle->HasUserGesture() &&
 +          contents->GetLastCommittedURL().SchemeIs(content::kChromeUIScheme)) {
 +        message.Set("phonePage", base::StrCat({"chrome://", url.host(), url.path()}));
@@ -5863,7 +5881,7 @@
  // static
  ExecuteCommandSingleton* ExecuteCommandSingleton::GetInstance() {
    static base::NoDestructor<ExecuteCommandSingleton> factory;
-@@ -103,12 +5640,34 @@
+@@ -103,12 +5652,35 @@
 
  void ExecuteCommandSingleton::OnExecute(CommandParameter& param,
                                          std::shared_ptr<CommandResult> result) {
@@ -5891,7 +5909,8 @@
 +              action != "keyboardShown" && action != "phoneGpmReply" &&
 +              action != "phoneCable" && action != "phoneCableAdvert" &&
 +              action != "phonePasskeySettings" && action != "privatePasswords" && action != "library" &&
-+              action != "find" && action != "findPrevious")
++              action != "find" && action != "findPrevious" &&
++              action != "phoneExtensions")
 +            PublishPhoneTabs(item);
 +          return false;
 +        });
