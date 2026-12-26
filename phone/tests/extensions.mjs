@@ -10,6 +10,10 @@ const source = readFileSync(new URL('../ets/PhoneExtensions.ets', import.meta.ur
 const logic = stripTypeScriptTypes(source.slice(0, source.indexOf('  build() {'))
   .replace(/^import .*$/gm, '').replace(/export /g, '').replace('struct PhoneExtensions', 'class PhoneExtensions')
   .replace(/@\w+(\('[^']*'\))?/g, '') + '}\nnew PhoneExtensions()');
+const panelSource = source.slice(source.indexOf('export struct PhoneExtensionPanel'));
+const panelLogic = stripTypeScriptTypes(source.slice(source.indexOf('export function extensionError'),
+  source.indexOf('// Accept one folder')) + panelSource.slice(0, panelSource.indexOf('  build() {'))
+  .replace('struct', 'class').replace(/@\w+(\('[^']*'\))?/g, '') + '}').replace(/export /g, '') + '\nnew PhoneExtensionPanel()';
 const item = { id: 'a'.repeat(32), name: '示例', version: '1.0', state: 'enabled', canToggle: true, canRemove: true };
 
 const folder = 'file://docs/storage/Users/currentUser/Download/ubol';
@@ -193,4 +197,42 @@ test('only one document folder is accepted from the picker', async () => {
   picks[0].resolve([folder]);
   await settled();
   assert.equal(sent.length, 1);
+});
+
+test('options open once from an enabled extension and close only the overlay manager', () => {
+  for (const inTab of [true, false]) {
+    const { sheet, sent, reply, dismissed } = fixture();
+    sheet.inTab = inTab;
+    reply();
+    sheet.options(sheet.view.items[0]);
+    sheet.refresh();
+    reply({ items: [{ ...item, hasOptions: true }] });
+    sheet.options(sheet.view.items[0]);
+    assert.deepEqual(sent[2], { operation: 'openOptions', request: 'request-3', id: item.id });
+    reply();
+    assert.equal(dismissed(), inTab ? 0 : 1);
+  }
+});
+
+test('the panel runs one extension against the page it listed', () => {
+  const sent = [], runs = [];
+  let serial = 0;
+  const panel = runInNewContext(panelLogic, { util: { generateRandomUUID: () => `request-${++serial}` },
+    setTimeout: () => 1, clearTimeout() {} });
+  Object.assign(panel, { send: value => sent.push(JSON.parse(value)),
+    run: (request, command) => runs.push([request, JSON.parse(command)]) });
+  panel.aboutToAppear();
+  assert.deepEqual(sent, [{ operation: 'list', request: 'request-1' }]);
+  const receive = reply => { panel.reply = reply; panel.receive(); };
+  const items = [{ ...item, canRun: true }, { ...item, id: 'b'.repeat(32), canRun: false },
+    { ...item, id: 'c'.repeat(32), state: 'disabled', canRun: true }];
+  receive({ request: 'old', status: 'ok', items, tab: 1, navigation: 2 });
+  assert.equal(panel.enabledItems().length, 0);
+  receive({ request: 'request-1', status: 'ok', items, tab: 7, navigation: 9 });
+  assert.equal(panel.enabledItems().length, 2);
+  panel.start(panel.enabledItems()[1]);
+  panel.start(panel.enabledItems()[0]);
+  assert.deepEqual(runs, [['request-2', { operation: 'runAction', request: 'request-2', id: item.id, tab: 7, navigation: 9 }]]);
+  receive({ request: 'request-1', status: 'ok', items: [] });
+  assert.equal(panel.enabledItems().length, 2);
 });

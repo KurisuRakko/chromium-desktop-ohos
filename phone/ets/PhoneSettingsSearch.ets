@@ -3,7 +3,7 @@ import { dataTypes, cookieChoices, cookieDetails, secureDnsDescription, httpsSum
   protectionNames, protectionDetails, preloadNames, preloadDetails, promptNames, siteDescriptions, siteLabels,
   biometricDetail, hasSystemPermissions, siteExceptionSummary, siteSummary } from './PhoneSecurityModel';
 
-export const toolbarActions: string[] = ['打开新的标签页', '分享此页', '添加到书签', '翻译'];
+export const toolbarActions: string[] = ['打开新的标签页', '分享此页', '添加到书签', '翻译', '扩展程序'];
 export const basicSettings: string[] = ['搜索引擎', '地址栏', '隐私与安全', '安全检查', '默认浏览器', '自动填充和密码'];
 export const advancedSettings: string[] = ['标签页和标签页分组', '首页', '通知', '外观', '无障碍', '网站设置', '语言', '下载内容', '关于 Chromium'];
 
