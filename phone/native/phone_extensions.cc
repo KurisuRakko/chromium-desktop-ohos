@@ -19,6 +19,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/supervised_user/supervised_user_browser_utils.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/ohos/phone_extension_actions.h"
 #include "chrome/browser/ui/ohos/phone_extension_install.h"
 #include "chrome/browser/ui/ohos/phone_extension_policy.h"
 #include "components/prefs/pref_service.h"
@@ -183,6 +184,7 @@ void Respond(base::WeakPtr<Profile> profile,
     if (!review.empty()) {
       result.Set("review", std::move(review));
     }
+    auto* page = AddActionContext(window.get(), result);
     base::ListValue items;
     for (const auto& extension :
          ExtensionRegistry::Get(profile.get())->GenerateInstalledExtensionsSet()) {
@@ -198,6 +200,9 @@ void Respond(base::WeakPtr<Profile> profile,
       item.Set("state", controls.state);
       item.Set("canToggle", controls.can_toggle);
       item.Set("canRemove", controls.can_remove);
+      const bool enabled = controls.state == "enabled";
+      item.Set("canRun", enabled && CanRun(page, *extension));
+      item.Set("hasOptions", enabled && HasOptions(*extension));
       item.Set("warnings",
                Warnings(extension->permissions_data()->GetPermissionMessages()));
       items.Append(std::move(item));
@@ -259,6 +264,22 @@ std::string_view Change(Profile* profile,
 
 }  // namespace
 
+const extensions::Extension* EnabledUserExtension(
+    BrowserWindowInterface* browser,
+    const std::string& id) {
+  auto* profile = browser->GetProfile();
+  if (browser->IsDeleteScheduled() || !Available(profile)) {
+    return nullptr;
+  }
+  const auto* extension = ExtensionRegistry::Get(profile)->GetExtensionById(
+      id, ExtensionRegistry::ENABLED);
+  if (!extension || !IsUserExtension(*extension) ||
+      GetControls(profile, *extension).state != "enabled") {
+    return nullptr;
+  }
+  return extension;
+}
+
 void Handle(BrowserWindowInterface* browser,
             const std::string& command,
             Reply reply) {
@@ -287,6 +308,13 @@ void Handle(BrowserWindowInterface* browser,
     std::move(finish).Run("invalid", {});
   } else if (*operation == "list") {
     std::move(finish).Run(data->size() == 2 ? "ok" : "invalid", {});
+  } else if (*operation == "runAction" || *operation == "openOptions") {
+    HandleAction(browser, *data, *operation,
+                 base::BindOnce(
+                     [](Finish finish, std::string_view status) {
+                       std::move(finish).Run(status, {});
+                     },
+                     std::move(finish)));
   } else if (InstallBusy(profile)) {
     std::move(finish).Run("busy", {});
   } else if (*operation == "reviewUnpacked") {

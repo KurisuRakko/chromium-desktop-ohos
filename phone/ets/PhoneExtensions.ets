@@ -13,6 +13,8 @@ export interface PhoneExtension {
   state: string;
   canToggle: boolean;
   canRemove: boolean;
+  canRun?: boolean;
+  hasOptions?: boolean;
   warnings: string[];
 }
 
@@ -32,6 +34,8 @@ export interface ExtensionReply {
   canChangeDeveloperMode?: boolean;
   canInstall?: boolean;
   review?: ExtensionReview;
+  tab?: number;
+  navigation?: number;
   items?: PhoneExtension[];
 }
 
@@ -43,9 +47,11 @@ interface ExtensionCommand {
   confirmed?: boolean;
   path?: string;
   token?: string;
+  tab?: number;
+  navigation?: number;
 }
 
-function extensionError(status: string): string {
+export function extensionError(status: string): string {
   switch (status) {
     case 'ok': return '';
     case 'invalid': return '请求无效，请刷新后重试。';
@@ -60,6 +66,9 @@ function extensionError(status: string): string {
     case 'badManifest': return '无法读取 manifest.json，请检查扩展程序文件。';
     case 'unsupportedManifest': return '仅支持采用 Manifest V3 的扩展程序。';
     case 'copyFailed': return '无法复制扩展程序文件，请检查可用存储空间后重试。';
+    case 'staleAction': return '页面已更改，请重新运行扩展程序。';
+    case 'popupFailed': return '无法显示扩展程序的弹出窗口。';
+    case 'noSidePanel': return '手机版不支持扩展程序的侧边栏。';
     case 'loadFailed': return '无法添加此扩展程序。';
     default: return '操作失败，请刷新后重试。';
   }
@@ -168,6 +177,7 @@ export struct PhoneExtensions {
     this.pending = '';
     this.view = reply;
     this.message = error;
+    if (!error && this.operation === 'openOptions' && !this.inTab) { this.dismiss(); return; }
     if (error || this.operation !== 'reviewUnpacked') { return; }
     const review = reply.review;
     if (!review?.token || !review.id || !Array.isArray(review.warnings)) {
@@ -257,6 +267,10 @@ export struct PhoneExtensions {
     if (!this.idle() || !this.view.items?.includes(item) || !item.canToggle ||
         item.state === 'blocked' || enabled === (item.state === 'enabled')) { return; }
     this.dispatch({ operation: 'setEnabled', id: item.id, enabled });
+  }
+  private options(item: PhoneExtension): void {
+    if (!this.idle() || !this.view.items?.includes(item) || item.state !== 'enabled' || !item.hasOptions) { return; }
+    this.dispatch({ operation: 'openOptions', id: item.id });
   }
   private remove(item: PhoneExtension): void {
     if (!this.idle() || !this.view.items?.includes(item) || !item.canRemove) { return; }
@@ -368,11 +382,73 @@ export struct PhoneExtensions {
     PreferenceSwitch({ label: '启用', isOn: item.state === 'enabled',
       detail: item.canToggle ? '' : '此扩展程序的状态无法在此处更改',
       available: this.idle() && item.canToggle, change: (on: boolean) => this.toggle(item, on) })
+    if (item.hasOptions && item.state === 'enabled') {
+      PreferenceRow({ label: '扩展程序选项', summary: '在新标签页中打开', open: () => this.options(item) })
+    }
     PreferenceValue({ label: '权限', detail: this.warningText(item.warnings) })
     PreferenceValue({ label: '来源', detail: item.source })
     PreferenceValue({ label: 'ID', detail: item.id })
     if (item.canRemove) {
       PreferenceRow({ label: '移除扩展程序', open: () => this.remove(item) })
     }
+  }
+}
+
+// The toolbar puzzle menu. Running an extension closes this sheet first,
+// because the sheet holds the focus that the browser needs for a popup.
+@Component
+export struct PhoneExtensionPanel {
+  @Consume('phoneColors') colors: PhoneColors;
+  @Prop @Watch('receive') reply: ExtensionReply;
+  @State private view: ExtensionReply = { request: '', status: '' };
+  @State private message: string = '';
+  private request: string = '';
+  private timer: number = -1;
+  send: (value: string) => void = () => {};
+  run: (request: string, command: string) => void = () => {};
+  manage: () => void = () => {};
+
+  aboutToAppear(): void {
+    this.request = util.generateRandomUUID(true);
+    this.timer = setTimeout(() => { this.message = '无法获取扩展程序，请重试。'; }, 15000);
+    this.send(JSON.stringify({ operation: 'list', request: this.request } as ExtensionCommand));
+  }
+  aboutToDisappear(): void {
+    clearTimeout(this.timer);
+    this.request = '';
+  }
+  private receive(): void {
+    if (!this.request || this.reply.request !== this.request) { return; }
+    clearTimeout(this.timer);
+    this.request = '';
+    this.message = extensionError(this.reply.status);
+    this.view = this.reply;
+  }
+  private enabledItems(): PhoneExtension[] {
+    return (this.view.items || []).filter((item: PhoneExtension) => item.state === 'enabled');
+  }
+  private start(item: PhoneExtension): void {
+    if (!item.canRun || this.view.tab === undefined || this.view.navigation === undefined) { return; }
+    const request = util.generateRandomUUID(true);
+    this.run(request, JSON.stringify({ operation: 'runAction', request, id: item.id,
+      tab: this.view.tab, navigation: this.view.navigation } as ExtensionCommand));
+  }
+
+  build() {
+    Scroll() {
+      Column() {
+        Text('扩展程序').fontSize(22).fontColor(this.colors.ink).width('100%').padding({ left: 32, right: 32, top: 24, bottom: 16 })
+        if (this.message || (this.view.items && !this.enabledItems().length)) {
+          Text(this.message || '没有已启用的扩展程序').fontSize(14).lineHeight(20).fontColor(this.colors.subtle)
+            .width('100%').padding({ left: 32, right: 32, bottom: 16 })
+        }
+        PreferenceGroup() {
+          ForEach(this.enabledItems(), (item: PhoneExtension) => {
+            PreferenceRow({ label: item.name, summary: item.canRun ? '' : '无法在此页面上使用', open: () => this.start(item) })
+          }, (item: PhoneExtension) => this.view.request + item.id)
+          PreferenceRow({ label: '管理扩展程序', open: () => this.manage() })
+        }
+      }.width('100%').padding({ bottom: 24 })
+    }.width('100%').constraintSize({ maxHeight: '100%' }).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
   }
 }
