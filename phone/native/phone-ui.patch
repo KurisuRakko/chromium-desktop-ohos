@@ -86,12 +86,14 @@
  }
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -2181,11 +2181,25 @@
+@@ -2181,11 +2181,28 @@
      sources += [
        "ui/ohos/browser_exit_monitor_ohos.cc",
        "ui/ohos/execute_command_singleton.cc",
 +      "ui/ohos/phone_autofill_view.cc",
 +      "ui/ohos/phone_autofill_view.h",
++      "ui/ohos/phone_extension_install.cc",
++      "ui/ohos/phone_extension_install.h",
 +      "ui/ohos/phone_extension_policy.h",
 +      "ui/ohos/phone_extensions.cc",
 +      "ui/ohos/phone_extensions.h",
@@ -104,6 +106,7 @@
      ]
      deps += [
        "//chrome/browser/ui/ohos:browser_integration_headers",
++      "//chrome/browser/policy",
 +      "//chrome/browser/ui/ohos:phone_theme_colors",
 +      "//components/feed/core/v2:feed_core_v2",
 +      "//components/prefs",
@@ -112,6 +115,94 @@
        "//chrome/browser/captive_portal",
        "//chrome/browser/indigo/onboarding",
        "//chrome/browser/media/router/discovery/access_code:access_code_sink_service",
+--- a/chrome/browser/extensions/extension_garbage_collector.cc
++++ b/chrome/browser/extensions/extension_garbage_collector.cc
+@@ -43,6 +43,10 @@
+ #include "extensions/common/file_util.h"
+ #include "extensions/common/mojom/manifest.mojom-shared.h"
+ 
++#if BUILDFLAG(IS_OHOS)
++#include "extensions/browser/unpacked_installer.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ namespace extensions {
+@@ -222,7 +226,13 @@
+   if (extension_prefs->pref_service()->ReadOnly())
+     return;
+ 
+-  if (crx_installs_in_progress_ > 0) {
++  bool installing = crx_installs_in_progress_ > 0;
++#if BUILDFLAG(IS_OHOS)
++  // A reviewed directory has its final path but no install record yet.
++  installing = installing ||
++               context_->GetUserData(&UnpackedInstaller::kPendingInstallKey);
++#endif
++  if (installing) {
+     // Don't garbage collect while there are installations in progress,
+     // which may be using the temporary installation directory. Try to garbage
+     // collect again later.
+--- a/extensions/browser/unpacked_installer.h
++++ b/extensions/browser/unpacked_installer.h
+@@ -14,10 +14,12 @@
+ #include "base/callback_list.h"
+ #include "base/files/file_path.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/ref_counted.h"
+ #include "base/scoped_observation.h"
+ #include "base/values.h"
++#include "build/build_config.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "extensions/browser/preload_check.h"
+ #include "extensions/buildflags/buildflags.h"
+@@ -91,6 +93,14 @@
+     callback_ = std::move(callback);
+   }
+ 
++#if BUILDFLAG(IS_OHOS)
++  static constexpr char kPendingInstallKey = 0;
++  using PreInstallCheck = base::OnceCallback<bool(const Extension&)>;
++  void set_pre_install_check(PreInstallCheck check) {
++    pre_install_check_ = std::move(check);
++  }
++#endif
++
+   void set_allow_file_access(bool allow) { allow_file_access_ = allow; }
+ 
+   void set_allow_incognito_access(bool allow) {
+@@ -195,6 +205,10 @@
+ 
+   CompletionCallback callback_;
+ 
++#if BUILDFLAG(IS_OHOS)
++  PreInstallCheck pre_install_check_;
++#endif
++
+   // Override default file access.
+   std::optional<bool> allow_file_access_;
+ 
+--- a/extensions/browser/unpacked_installer.cc
++++ b/extensions/browser/unpacked_installer.cc
+@@ -449,6 +449,16 @@
+     return;
+   }
+ 
++#if BUILDFLAG(IS_OHOS)
++  // Async checks may outlive the approval or race another install of this ID.
++  if (pre_install_check_ && !std::move(pre_install_check_).Run(*extension())) {
++    if (callback_) {
++      std::move(callback_).Run(nullptr, extension_path_, {});
++    }
++    return;
++  }
++#endif
++
+   // Force file access and/or incognito state and set install param if
+   // requested.
+   ExtensionPrefs* prefs = ExtensionPrefs::Get(browser_context_);
 --- a/components/feed/core/v2/public/ntp_feed_content_fetcher.h
 +++ b/components/feed/core/v2/public/ntp_feed_content_fetcher.h
 @@ -41,6 +41,11 @@
