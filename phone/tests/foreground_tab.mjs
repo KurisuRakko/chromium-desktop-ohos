@@ -111,23 +111,24 @@ test('leaving the page during expansion cancels both handoff paths', () => {
 
 const hubMethods = ['animateTab', 'resetTabMotion', 'presentRegular'].map(browserMethod).join('\n');
 
-test('grid selection skips refreshing the outgoing regular page, but restores a changed model', () => {
+test('grid selects before exit animation except when changing models or finishing old-tab actions', () => {
   const methods = ['hubCommand', 'changeModel'].map(browserMethod).join('\n');
   const Grid = runInNewContext(stripTypeScriptTypes('(class Grid { ' + methods + ' })'));
-  for (const privateMode of [false, true]) {
+  for (const state of [{}, {privateMode:true}, {finding:true}, {editing:true}]) {
     const events = [];
     const view = Object.assign(new Grid(), {
-      privateMode, hubPrivate:false, tabSheet:true, regularState:{}, visitedManagers:new Set(),
-      expandTab() { this.hubFlying = true; }, resetToolbarSwipe() {}, resetImagePreview() {},
+      privateMode:false, ...state, hubPrivate:false, tabSheet:true, regularState:{}, visitedManagers:new Set(),
+      expandTab() { events.push('expand'); this.hubFlying = true; }, resetToolbarSwipe() {}, resetImagePreview() {},
       leavePageFullscreen() { return false; }, clearPrivateSelection() {}, dismissSiteDialogs() {},
-      stopEditing() {}, updateWebPull() {}, dismissPageAction() {}, stopPrivateFill() {}, syncBarColors() {},
+      stopEditing() {}, endFind() {}, updateWebPull() {}, dismissPageAction() {}, stopPrivateFill() {}, syncBarColors() {},
       ensureThemeColors() {}, requestProviderLogo() {}, presentRegular() { events.push('present'); },
       send(cmd, id) { events.push(cmd + (id ?? '')); }
     });
     view.hubCommand({command:'select', ids:[7]});
     assert.equal(view.privateMode, false);
     assert.equal(view.tabSheet, false);
-    assert.deepEqual(events, privateMode ? ['present', 'select7'] : ['select7']);
+    assert.deepEqual(events, state.privateMode ? ['expand', 'present', 'select7'] :
+      state.finding || state.editing ? ['expand', 'select7'] : ['select7', 'expand']);
   }
 });
 
@@ -167,6 +168,27 @@ function hubScene(entering = false, overrides = {}, withTile = true) {
   assert.equal(tab.hubBounds, withTile ? (entering ? tile : page) : undefined);
   return {tab, page, tile, frames, animations, timers, resets:() => resets};
 }
+
+test('entering the grid keeps the startup preview until the tab is hidden', () => {
+  assert.doesNotMatch(browserMethod('showTabs'), /clearPaint\(/);
+  for (const withTile of [true, false]) {
+    const paint = {tab:7, key:'b'};
+    const {tab, animations} = hubScene(true, {paint, clearPaint() { this.paint = undefined; }}, withTile);
+    assert.equal(tab.paint, paint);
+    animations[0].onFinish();
+    assert.equal(tab.paint, undefined);
+  }
+});
+
+test('interrupted grid entry never releases the next player', () => {
+  for (const change of [{hubRun:2}, {tabSheet:false}, {activeId:8}, {paint:{tab:7, key:'new'}}]) {
+    const {tab, animations} = hubScene(true, {
+      paint:{tab:7, key:'b'}, clearPaint() { assert.fail('stale entry'); }
+    });
+    Object.assign(tab, change);
+    animations[0].onFinish();
+  }
+});
 
 test('expanding an active tab drops the preview once at coverage or spring completion', () => {
   for (const coverageFirst of [true, false]) {

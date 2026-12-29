@@ -70,8 +70,9 @@ def stage_shared_sources(project):
             archive.extractall(project, filter='data')
         if process.wait():
             raise RuntimeError('Cannot stage shared sources for the phone build')
-    # Keep the command IDs and status bar bridge in sync with the shared engine.
+    # Keep launch retries, command IDs and the status bar bridge shared.
     for path in ('adapter/DisplayAdapter.ets', 'utils/CmdArgsHelper.ets',
+                 'utils/BrowserStartupRequest.ts', 'utils/FileOpen.ets',
                  'common/Constants.ets', 'components/StatusBarBackToTop.ets'):
         source = Path('web_engine/src/main/ets') / path
         copy(ROOT / source, project / source)
@@ -184,7 +185,6 @@ def main():
     prepare_signing_profile(project, args.build_profile)
     for name, dest in [('hvigorfile.ts', 'chromium/hvigorfile.ts'),
                        ('ets/EntryAbility.ets', 'chromium/src/main/ets/entryability/EntryAbility.ets'),
-                       ('ets/PhoneFileOpen.ets', 'chromium/src/main/ets/entryability/PhoneFileOpen.ets'),
                        ('ets/PhonePrivateTab.ets', 'chromium/src/main/ets/pages/PhonePrivateTab.ets'),
                        ('ets/PhonePrivateFill.ets', 'chromium/src/main/ets/pages/PhonePrivateFill.ets'),
                        ('ets/PhonePreference.ets', 'chromium/src/main/ets/pages/PhonePreference.ets'),
@@ -192,6 +192,7 @@ def main():
                        ('ets/PhoneNotice.ets', 'web_engine/src/main/ets/utils/PhoneNotice.ets'),
                        ('ets/PhoneSnackbar.ets', 'chromium/src/main/ets/pages/PhoneSnackbar.ets'),
                        ('ets/PhoneMotion.ets', 'chromium/src/main/ets/pages/PhoneMotion.ets'),
+                       ('ets/PhonePreviewMemory.ets', 'chromium/src/main/ets/pages/PhonePreviewMemory.ets'),
                        ('ets/PhoneHaptics.ets', 'chromium/src/main/ets/pages/PhoneHaptics.ets'),
                        ('ets/PhoneImagePreview.ets', 'chromium/src/main/ets/pages/PhoneImagePreview.ets'),
                        ('ets/PhoneSiteIcon.ets', 'chromium/src/main/ets/pages/PhoneSiteIcon.ets'),
@@ -225,7 +226,14 @@ def main():
                        ('ets/PhonePdf.ets', 'chromium/src/main/ets/pages/PhonePdf.ets'),
                        ('ets/PhonePrivacy.ets', 'chromium/src/main/ets/pages/PhonePrivacy.ets'),
                        ('ets/PhoneOmnibox.ets', 'chromium/src/main/ets/pages/PhoneOmnibox.ets'),
+                       ('ets/PhoneGroupBar.ets', 'chromium/src/main/ets/pages/PhoneGroupBar.ets'),
                        ('ets/PhoneTabStrip.ets', 'chromium/src/main/ets/pages/PhoneTabStrip.ets'),
+                       ('ets/PhoneInactivePolicy.ets', 'chromium/src/main/ets/pages/PhoneInactivePolicy.ets'),
+                       ('ets/PhoneInactiveTabs.ets', 'chromium/src/main/ets/pages/PhoneInactiveTabs.ets'),
+                       ('ets/PhoneGroupDialogs.ets', 'chromium/src/main/ets/pages/PhoneGroupDialogs.ets'),
+                       ('ets/PhoneGroupListRow.ets', 'chromium/src/main/ets/pages/PhoneGroupListRow.ets'),
+                       ('ets/PhoneHubSelection.ets', 'chromium/src/main/ets/pages/PhoneHubSelection.ets'),
+                       ('ets/PhoneTileMenu.ets', 'chromium/src/main/ets/pages/PhoneTileMenu.ets'),
                        ('ets/PhoneBrowser.ets', 'chromium/src/main/ets/pages/PhoneBrowser.ets')]:
         copy(PHONE / name, project / dest)
     stage_domain_suffixes(port, project)

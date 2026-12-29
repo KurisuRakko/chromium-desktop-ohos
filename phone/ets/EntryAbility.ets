@@ -1,9 +1,10 @@
+import { previewMemory } from '../pages/PhonePreviewMemory';
 import { consumeVaultRequest } from '../pages/PhoneVault';
 import { Configuration } from '@ohos.app.ability.Configuration';
 import AbilityConstant from '@ohos.app.ability.AbilityConstant';
 import Want from '@ohos.app.ability.Want';
 import { ContinuationAbility } from './ContinuationAbility';
-import { expirePhoneFiles, openPhoneFile } from './PhoneFileOpen';
+import { expireFiles as expirePhoneFiles, openFile as openPhoneFile } from 'web_engine/src/main/ets/utils/FileOpen';
 import { CommandType, ConfigData } from 'web_engine/src/main/ets/common/Constants';
 
 export default class EntryAbility extends ContinuationAbility {
@@ -44,6 +45,38 @@ export default class EntryAbility extends ContinuationAbility {
 
   protected getContentPath(): string {
     return 'pages/PhoneBrowser';
+  }
+
+  // Use the mission lifecycle, not individual pages, tab switches or
+  // transient loss of window focus. The native index writes asynchronously.
+  private notifyCacheVisibility(visibility: string): void {
+    if (!this.xcomponentId.startsWith(ConfigData.WINDOW_PREFIX)) { return; }
+    const widget = this.xcomponentId.substring(ConfigData.WINDOW_PREFIX.length);
+    this.nativeContext.ExecuteCommand(CommandType.kOpenURL, {
+      url: visibility, user_data: widget + '/phoneCacheVisibility', is_webapp: false, is_sync: false
+    });
+  }
+
+  onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
+    previewMemory.notify(level);
+  }
+
+  async onDestroy(): Promise<void> {
+    previewMemory.setForeground(false);
+    previewMemory.reset();
+    await super.onDestroy();
+  }
+
+  onBackground(): void {
+    previewMemory.setForeground(false);
+    this.notifyCacheVisibility('background');
+    super.onBackground();
+  }
+
+  onForeground(): void {
+    super.onForeground();
+    this.notifyCacheVisibility('foreground');
+    previewMemory.setForeground(true);
   }
 
   onConfigurationUpdate(config: Configuration): void {

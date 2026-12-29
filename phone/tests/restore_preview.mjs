@@ -27,7 +27,7 @@ test('both HUKS operations reserve a turn and release it once the original lock 
   assert.deepEqual([...crypto.matchAll(enter)].map(m => m[1]), ['ciphertext', 'plaintext']);
 });
 
-const methods = ['updateNavigation', 'updateRestorePreview', 'restoreImage', 'cardPreview'].map(name => {
+const methods = ['updateNavigation', 'updateRestorePreview', 'restoreImage', 'cardPreview', 'scanInactive', 'finishInactiveOpen'].map(name => {
   const start = source.indexOf('  private ' + name + '(');
   const end = source.indexOf('\n  }', start);
   assert.ok(start >= 0 && end > start, name);
@@ -43,6 +43,7 @@ const begin = source.indexOf('      if (!state.tabs) { return; }');
 const end = source.indexOf('\n    });', begin);
 assert.ok(navigation >= 0 && navigationEnd > navigation && begin > navigationEnd && end > begin);
 const replyCode = stripTypeScriptTypes(`
+  const settingsPageSpring = {};
   export function reply(state, AppStorage, cableAvailable) {
     ${source.slice(navigation, navigationEnd + 8)}
     ${source.slice(begin, end)}
@@ -53,6 +54,8 @@ const { reply } = await import('data:text/javascript,' + encodeURIComponent(repl
 function session(recover = false) {
   const events = [];
   const page = {
+    scanInactive: Browser.prototype.scanInactive, finishInactiveOpen: Browser.prototype.finishInactiveOpen,
+    lastInactiveScan: 0, openingInactive: -1, inactiveTabs: [],
     awaitingRestore: true, regularTabs: [], previews: new Map(), homePreviews: [],
     dismissedTranslations: new Map(), earlyCommand: 'open', earlyNavigation: 'external',
     send(action, value) { events.push([action, value]); },
@@ -84,10 +87,53 @@ test('restore waits for widget registration, precedes startup queries and runs o
     assert.ok(events.some(([name]) => name === 'siteSettings'));
     assert.equal(events.some(([name]) => name === 'open'), false);
     page.receive({tabs, regularModelReady: true});
-    assert.deepEqual(events.slice(-2), [['present'], ['open', 'external']]);
+    assert.deepEqual(events.filter(([name]) => name !== 'scanPhoneTabs').slice(-2), [['present'], ['open', 'external']]);
     page.receive({tabs, regularModelReady: true});
     assert.equal(events.filter(([name]) => name === 'open').length, 1);
+    assert.equal(events.filter(([name]) => name === 'scanPhoneTabs').length, recover ? 0 : 1);
   }
+});
+
+test('closing the selected tab keeps the grid, strip and previews on one complete snapshot', () => {
+  const {page} = session();
+  const tabs = [1, 2, 3].map(id => ({id, url: 'about:blank#newtab', previewKey: String(id)}));
+  const retained = [];
+  page.previewCache = {retain(keys) { retained.push([...keys].sort()); }};
+  page.presentRegular = function(state) {
+    if (state.emptyOverview || state.tabs[state.active]) this.tabs = state.tabs;
+  };
+  page.receive({tabs, active: 2, regularModelReady: true});
+  page.tabSheet = true;
+  page.getUIContext = () => ({animateTo: (_, update) => update()});
+  page.previews.set(3, 'third');
+  // Muting a pending WebContents may publish before its successor is active.
+  const pending = {tabs: tabs.slice(0, 2), active: -1, pendingPreviews: ['3'], regularModelReady: true};
+  page.receive(pending);
+  assert.equal(page.regularTabs, tabs);
+  assert.equal(page.tabs, tabs);
+  assert.equal(page.regularState.active, 2);
+  assert.equal(page.previews.get(3), 'third');
+  assert.equal(retained.length, 1);
+
+  page.receive({...pending, active: 1});
+  assert.equal(page.regularTabs, page.tabs);
+  assert.equal(page.tabs, pending.tabs);
+  assert.equal(page.previews.has(3), false);
+  assert.deepEqual(retained.at(-1), ['1', '2', '3']);
+  page.receive({...pending, tabs: [tabs[0]], pendingPreviews: ['2', '3'], active: 0});
+  page.receive(pending); // A partial snapshot must not bring the second card back.
+  assert.deepEqual(page.regularTabs, [tabs[0]]);
+  assert.equal(page.regularTabs, page.tabs);
+
+  page.receive({...pending, tabs: [], pendingPreviews: ['1', '2', '3']});
+  assert.equal(page.tabs.length, 1);
+  page.receive({...pending, tabs: [], pendingPreviews: ['1', '2', '3'], emptyOverview: true});
+  assert.equal(page.regularTabs, page.tabs);
+  assert.equal(page.tabs.length, 0);
+  // Undo is a complete snapshot and must still be honored.
+  page.receive({...pending, tabs: [tabs[0]], active: 0, pendingPreviews: ['2', '3']});
+  assert.deepEqual(page.regularTabs, [tabs[0]]);
+  assert.equal(page.regularTabs, page.tabs);
 });
 
 test('an existing model skips restore and only keeps previews for unchanged tab URLs', () => {
@@ -222,7 +268,7 @@ test('decoding a phone checkpoint does not allocate session IDs for temporary ta
 test('leaving a regular tab consumes the temporary preview, not its persistent thumbnail or discard state', () => {
   const code = phoneHunks('chrome/browser/ui/ohos/execute_command_singleton.cc');
   const session = code.slice(code.indexOf('class PhoneRegularSession :'));
-  assert.match(session, /if \(selection\.old_contents && selection\.old_tab != selection\.new_tab\)\s+PhoneRestorePreviewKey\(selection\.old_contents, true\);\s+ScheduleSave\(\);/);
+  assert.match(session, /if \(selection\.old_contents && selection\.old_tab != selection\.new_tab\) \{\s+PhoneRestorePreviewKey\(selection\.old_contents, true\);\s+if \(auto\* old[^}]+old->last_used = [^;]+;\s+\}\s+if \(selection\.new_tab[\s\S]+?ScheduleSave\(\);/);
   assert.match(code, /if \(finished \|\| !tab [^{}]*\{\s+id->restore_key\.clear\(\);\s+\}/);
   assert.match(code, /id->restore_key = PhonePreviewKey\(tab\);\s+replacement->SetUserData/);
 });
@@ -277,4 +323,74 @@ test('a background reply cannot replay an obsolete loading bar when returning to
   assert.equal(page.restoringWebPage, false);
   assert.equal(page.loading, false);
   assert.equal(page.loadProgress, -1);
+});
+
+test('phone paint recordings omit only an exact system face, never a name fallback', () => {
+  const code = phoneHunks('components/paint_preview/common/serial_utils.cc');
+  const ohos = code.split('#if BUILDFLAG(IS_OHOS)')[1]?.split('#elif BUILDFLAG(IS_ANDROID)')[0];
+  assert.ok(ohos);
+  assert.match(ohos, /skia::MakeTypefaceFromName\(family\.c_str\(\), typeface->fontStyle\(\)\)/);
+  assert.match(ohos, /if \(system && system->uniqueID\(\) == typeface->uniqueID\(\)\) \{\s*return typeface->serialize\(SkTypeface::SerializeBehavior::kDontIncludeData\);\s*\}/);
+  assert.equal(ohos.match(/^\s*return\b/gm)?.length, 1);
+});
+
+test('an interrupted player can return its original ticket without extending the capture lifetime', () => {
+  const code = phoneHunks('chrome/browser/ui/ohos/execute_command_singleton.cc');
+  const retain = code.slice(code.indexOf('static bool RetainOnHide('), code.indexOf('void Capture(tabs::TabInterface* tab)'));
+  assert.match(retain, /key.empty\(\) \|\| !Playing\(page\)/);
+  assert.match(retain, /player->key_ != key \|\| !player->Current\(\)/);
+  assert.match(retain, /!page->IsLoading\(\) && page->CompletedFirstVisuallyNonEmptyPaint\(\)/);
+  assert.match(retain, /ReplaceFile\(path.AddExtensionASCII\("playing"\), path, nullptr\)/);
+  assert.match(retain, /RemoveUserData\(&kOwner\)/);
+  assert.doesNotMatch(retain, /WriteFile|TouchFile|Forget\(/);
+  assert.match(code, /ReplaceFile\(path, path.AddExtensionASCII\("playing"\), nullptr\)/);
+  assert.match(code, /DeleteFile\(path.AddExtensionASCII\("playing"\)\)/);
+  assert.match(code, /info.last_modified > base::Hours\(24\)/);
+  assert.match(code, /PhonePaint::RetainOnHide[\s\S]*?return;\s+if \(auto\* paint = PhonePaint::Get/);
+});
+
+test('only the foreground phone startup capture opts out of the pressure early return', () => {
+  const path = 'chrome/browser/paint_preview/services/paint_preview_tab_service';
+  const header = phoneHunks(path + '.h');
+  const service = phoneHunks(path + '.cc');
+  const phone = phoneHunks('chrome/browser/ui/ohos/execute_command_singleton.cc');
+  assert.match(header, /CapturePurpose purpose = CapturePurpose::kBestEffort/);
+  assert.match(service, /if \(purpose != CapturePurpose::kPhoneStartup &&\s*memory_limit\(\) <= base::MemoryLimit::ModeratePressureThreshold\(\)\) \{\s*return;/);
+  assert.match(phone, /service_->CaptureTab\(recording_id_,[^;]+Service::CapturePurpose::kPhoneStartup\);/);
+  assert.equal(phone.match(/CapturePurpose::kPhoneStartup/g)?.length, 1);
+  assert.doesNotMatch(native, /PXlife427/);
+});
+
+test('startup captures use the originating tab and keep the full identity check across restarts', () => {
+  const code = phoneHunks('chrome/browser/ui/ohos/execute_command_singleton.cc');
+  assert.match(code, /recording_id_ = tab->GetHandle\(\).raw_value\(\);\s+service_->CaptureTab\(recording_id_,/);
+  assert.match(code, /Set\("key", key\)\s*\.Set\("tab", recording_id_\)/);
+  assert.match(code, /\*data->FindString\("key"\) != key\)\s+return Recording\{\};\s+const int id = data->FindInt\("tab"\).value_or\(kLegacySlot\)/);
+  assert.match(code, /void Play\(Recording recording\)[\s\S]*?recording_id_ = recording.id;[\s\S]*?CreateKey\(recording_id_\)/);
+  assert.match(code, /static constexpr int kLegacySlot = 1;/);
+  const service = phoneHunks('chrome/browser/paint_preview/services/paint_preview_tab_service.cc');
+  assert.match(service, /kCaptureInProgress\);\s+return;\s+\}\s+if \(purpose == CapturePurpose::kPhoneStartup\)\s+latest_phone_capture_ = tab_id;/);
+  assert.match(service, /active_tab_keys.clear\(\);\s+active_tab_keys.insert\(file_manager->CreateKey\(\*latest_phone_capture_\)\);/);
+});
+
+test('parking and restoring a tab retains its thumbnail until that specific tab is closed', () => {
+  const { page } = session();
+  const first = { id: 1, url: 'https://example.test/1', previewKey: 'one' };
+  const second = { id: 2, url: 'https://example.test/2', previewKey: 'two' };
+  let keys;
+  page.previewCache = {retain(current) { keys = current; }};
+  function update(tabs, inactiveTabs) {
+    page.receive({tabs, inactiveTabs, regularModelReady: true});
+  }
+  update([first, second], []);
+  page.previews.set(2, 'preview');
+  update([first], [second]);
+  assert.equal(page.previews.get(2), 'preview');
+  assert.deepEqual([...keys], ['one', 'two']);
+  update([first, second], []);
+  assert.equal(page.previews.get(2), 'preview');
+  update([first], [second]);
+  update([first], []);
+  assert.equal(page.previews.has(2), false);
+  assert.deepEqual([...keys], ['one']);
 });
