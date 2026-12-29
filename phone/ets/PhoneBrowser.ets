@@ -39,7 +39,7 @@ import { PhoneGroupDialogs, COLOR_NAMES, groupColorHex, suggestedGroupColor } fr
 import { PhoneTileMenu, PhoneGroupPicker } from './PhoneTileMenu';
 import { PhoneTab, PhoneTabStrip } from './PhoneTabStrip';
 import { display, ExpandedMenuOptions, SelectionMenu, window } from '@kit.ArkUI';
-import { PhoneForegroundTab, PhonePageScroll, PhoneHomeCard, PhoneEdgeStretch, PhoneMotionFrame, PhoneMessageBanner, PhonePaneMotion, PhoneSheetPages, PhoneSwipeDismiss, barTransition, fadeSurface, menuTransition, popupTransition, resistedDrag, settingsPageSpring, settingsSearchTransition } from './PhoneMotion';
+import { PhoneForegroundTab, PhonePageScroll, PhoneHomeCard, PhoneEdgeStretch, PhoneMotionFrame, PhoneMessageBanner, PhonePaneMotion, PhoneSheetPages, PhoneSwipeDismiss, barTransition, cardRemoval, fadeSurface, menuTransition, popupTransition, resistedDrag, settingsPageSpring, settingsSearchTransition } from './PhoneMotion';
 import { image } from '@kit.ImageKit';
 import { systemShare } from '@kit.ShareKit';
 import defaultAppMgr from '@ohos.bundle.defaultAppManager';
@@ -159,6 +159,14 @@ interface ToolbarPopup {
   width: number;
   bottom: boolean;
   pivot: string;
+}
+interface OpeningTab {
+  page: TabPageBounds;
+  priv: boolean;
+  fromHub: boolean;
+  // The tab being replaced. The new one is ready once the active ID differs.
+  source: number;
+  selected: boolean;
 }
 interface GroupSelection {
   selectionGroups?: string[];
@@ -1078,6 +1086,7 @@ struct PhoneBrowser {
   @State private snackbars: PhoneSnackbarItem[] = [];
   private nextSnackbar: number = 0;
   private snackbarTimer: number = -1;
+  private closureDeadline: number = 0;
   private showNotice = (message: ResourceStr): void => {
     if (this.pageVisible) { this.postSnackbar('notice', message); }
   };
@@ -1153,8 +1162,7 @@ struct PhoneBrowser {
   private hubImageUrl: string = '';
   @State hubBounds: TabBounds = { x: 0, y: 0, width: 1, height: 1 };
   @State flightPage: TabPageBounds = { x: 0, y: 0, width: 1, height: 1, bottomControls: 0 };
-  @State private openingTab?: TabPageBounds = undefined;
-  private openingSource: number = -1;
+  @State private openingTab?: OpeningTab = undefined;
   @State hubFlying: boolean = false;
   @State hubOpacity: number = 1;
   @State hubCornerFraction: number = 0;
@@ -3052,7 +3060,7 @@ struct PhoneBrowser {
       this.send('paintRelease', this.pendingStartupPaint.paintKey);
       this.pendingStartupPaint = undefined;
     }
-    this.openingTab = undefined;
+    this.endOpening();
     this.dismissPageAction();
     this.googleVerification.cancel();
     if (this.siteDialogQueue.some((p: SiteDialogModel) => p.id === this.sitePromptId && !!p.qrImage)) {
@@ -3742,7 +3750,7 @@ struct PhoneBrowser {
   }
 
   onBackPress(): boolean {
-    if (this.openingTab) { this.openingTab = undefined; return true; }
+    if (this.openingTab) { this.endOpening(); return true; }
     if (this.vaultRequest) {
       if (!this.hideVisibleKeyboard()) { this.returnFromVault(); }
       return true;
@@ -4281,9 +4289,37 @@ struct PhoneBrowser {
   }
 
   private selectNewTab(): void {
-    if (!this.openingTab || this.openingSource !== this.activeId || this.tabSheet || this.library) { return; }
-    this.openingSource = -1;
-    this.switchMode(this.privateMode);
+    const opening = this.openingTab;
+    if (!opening || opening.selected) { return; }
+    if (this.library || this.tabSheet !== opening.fromHub ||
+        (!opening.fromHub && opening.source !== this.activeId)) {
+      // Another destination won. Do not keep it covered.
+      this.openingTab = undefined;
+      return;
+    }
+    opening.selected = true;
+    if (opening.fromHub) {
+      // Closures can change the active tab, and the menu can change models.
+      opening.source = opening.priv ? this.activePrivate :
+        this.regularState?.tabs[this.regularState.active]?.id ?? -1;
+    }
+    this.switchMode(opening.priv);
+  }
+
+  // Leaving early cancels the toolbar shortcut, but a tab requested from the
+  // grid still opens without the rest of its animation.
+  private endOpening(): void {
+    if (this.openingTab?.fromHub) { this.selectNewTab(); }
+    this.openingTab = undefined;
+  }
+
+  private openNewTab(toPrivate: boolean): void {
+    if (this.openingTab) { return; }
+    if (this.largeScreen || !this.tabSheet) { this.switchMode(toPrivate); return; }
+    this.menuOpen = false;
+    this.hideVisibleKeyboard();
+    this.openingTab = { page: { x: 0, y: 0, width: this.windowWidth, height: this.windowHeight, bottomControls: 0 },
+      priv: toPrivate, fromHub: true, source: this.activeId, selected: false };
   }
 
   private runShortcut(): void {
@@ -4291,8 +4327,7 @@ struct PhoneBrowser {
       if (this.openingTab) { return; }
       const page = this.largeScreen ? undefined : this.pageBounds();
       if (!page) { this.switchMode(this.privateMode); return; }
-      this.openingSource = this.activeId;
-      this.openingTab = page;
+      this.openingTab = { page, priv: this.privateMode, fromHub: false, source: this.activeId, selected: false };
     }
     else if (this.shortcutAction === '添加到书签') { this.action('bookmark'); }
     else if (this.shortcutAction === '翻译') { this.action('translate'); }
@@ -7037,6 +7072,7 @@ struct PhoneBrowser {
   private tileMoved: boolean = false;
   private tileBlockClick: number = -1;
   @State private heldTileId: number = -1;
+  @State private liftedTileId: number = -1;
 
   private dragTiles(): PhoneTab[] {
     return this.groupId ? this.hubTabs().filter((tab: PhoneTab) => tab.group === this.groupId) : this.shownTabs();
@@ -7602,6 +7638,7 @@ struct PhoneBrowser {
                 GridItem() { this.card(tab, this.hubPrivate, false) }
                   .onTouch((e: TouchEvent) => this.tileTouch(tab, e))
                   .scale({x:this.heldTileId === tab.id ? 0.8 : 1, y:this.heldTileId === tab.id ? 0.8 : 1})
+                  .zIndex(this.liftedTileId === tab.id ? 1 : 0).transition(cardRemoval())
               }, (tab: PhoneTab) => tab.id + ':' + !!tab.pinned + ':' + tab.title + ':' + tab.url)
             }.id('phoneGroupGrid').edgeEffect(EdgeEffect.None).columnsTemplate(tabColumns(this.largeScreen, this.windowWidth))
             .rowsGap(12).columnsGap(12).width('100%').layoutWeight(1).padding(12)
@@ -7650,7 +7687,7 @@ struct PhoneBrowser {
   @Builder
   card(tab: PhoneTab, priv: boolean, wholeGroup: boolean) {
     PhoneSwipeDismiss({ enabledSwipe: !this.selectingMembers && !this.choosingTabs && !tab.pinned && this.heldTileId !== tab.id,
-      dismiss: () => this.swipeTile(tab, priv, wholeGroup) }) {
+      lift: () => { this.liftedTileId = tab.id; }, dismiss: () => this.swipeTile(tab, priv, wholeGroup) }) {
       if (wholeGroup) { this.groupCard(tab) } else { this.tabCardContent(tab) }
     }
   }
@@ -7789,7 +7826,7 @@ struct PhoneBrowser {
           Button({ type: ButtonType.Normal }) {
             Image($r('app.media.phone_add')).width(24).height(24).fillColor(this.colors.onSelected)
           }.width(40).height(40).borderRadius(12).padding(0).backgroundColor(this.colors.selected)
-            .accessibilityText('新建标签页').onClick(() => this.switchMode(this.hubPrivate))
+            .accessibilityText('新建标签页').onClick(() => this.openNewTab(this.hubPrivate))
           Blank()
           if (this.windowWidth >= 600) {
             Button({ type: ButtonType.Circle }) {
@@ -8048,6 +8085,7 @@ struct PhoneBrowser {
             }.onTouch((e: TouchEvent) => this.tileTouch(tab, e))
               .scale({x:this.heldTileId === tab.id && !this.groupId ? 0.8 : 1,
                 y:this.heldTileId === tab.id && !this.groupId ? 0.8 : 1})
+              .zIndex(this.liftedTileId === tab.id ? 1 : 0).transition(cardRemoval())
           }, (tab: PhoneTab) => String(this.hubPrivate) + ':' + tab.id + ':' + !!tab.pinned + ':' +
             !!this.tabQuery.trim() + ':' + tab.title + ':' + tab.url + ':' + (tab.group || '') + ':' + (tab.groupName || '') +
             ':' + (tab.groupColor ?? 0) + ':' + (tab.group ? this.hubTabs().filter((item: PhoneTab) =>
@@ -8101,19 +8139,27 @@ struct PhoneBrowser {
     this.send(undo ? 'undoPhoneClose' : 'commitPhoneClose', JSON.stringify(tabs.map((tab: ClosedHubTab) => tab.id)));
   }
 
-  private startSnackbarTimer(held: boolean = false): void {
+  private startSnackbarTimer(held: boolean = false, uncovered: boolean = false): void {
     clearTimeout(this.snackbarTimer);
     const current = this.snackbars[0];
     if (!current || held) { return; }
-    const duration = accessibility.isOpenAccessibilitySync() ? 30000 :
-      current.source === 'fullscreen' ? 3800 : current.action ? 10000 : 3000;
+    let duration = accessibility.isOpenAccessibilitySync() ? 30000 :
+      current.source === 'tabs' ? 5000 : current.source === 'fullscreen' ? 3800 : current.action ? 10000 : 3000;
+    if (current.source === 'tabs') {
+      // The undo window keeps running below another message.
+      const now = Date.now();
+      if (uncovered) { duration = this.closureDeadline - now; }
+      else { this.closureDeadline = now + duration; }
+      if (duration <= 0) { this.dismissSnackbar(current.id, false); return; }
+    }
     this.snackbarTimer = setTimeout(() => this.dismissSnackbar(current.id, false), duration);
   }
 
   private postSnackbar(source: SnackbarSource, message: ResourceStr, action?: Resource,
-    finish?: (undo: boolean) => void): void {
-    const bar: PhoneSnackbarItem = { id: ++this.nextSnackbar, source, message, action, finish };
-    const pending = [bar, ...this.snackbars.filter((item: PhoneSnackbarItem) => item.source !== 'notice')];
+    finish?: (undo: boolean) => void, id: number = ++this.nextSnackbar): void {
+    const bar: PhoneSnackbarItem = { id, source, message, action, finish };
+    const pending = [bar, ...this.snackbars.filter((item: PhoneSnackbarItem) =>
+      item.source !== 'notice' && item.id !== id)];
     const oldest = pending.length > 10 ? pending.pop() : undefined;
     this.snackbars = pending;
     this.startSnackbarTimer();
@@ -8125,7 +8171,7 @@ struct PhoneBrowser {
     if (!removed.length) { return; }
     const clearingCurrent = removed[0].id === this.snackbars[0].id;
     this.snackbars = source ? this.snackbars.filter((item: PhoneSnackbarItem) => item.source !== source) : [];
-    if (clearingCurrent) { this.startSnackbarTimer(); }
+    if (clearingCurrent) { this.startSnackbarTimer(false, true); }
     removed.forEach((item: PhoneSnackbarItem) => item.finish?.(false));
   }
 
@@ -8133,7 +8179,7 @@ struct PhoneBrowser {
     const current = this.snackbars[0];
     if (!current || current.id !== id) { return; }
     this.snackbars = this.snackbars.slice(1);
-    this.startSnackbarTimer();
+    this.startSnackbarTimer(false, true);
     current.finish?.(undo);
   }
 
@@ -8170,17 +8216,14 @@ struct PhoneBrowser {
     for (const item of this.snackbars) {
       const tabs = this.closureTabs.get(item.id);
       if (!tabs || !tabs.some((tab: ClosedHubTab) => removed.has(tab.id))) { bars.push(item); continue; }
-      this.closureTabs.delete(item.id);
       const remaining = tabs.filter((tab: ClosedHubTab) => !removed.has(tab.id));
-      if (remaining.length) {
-        const id = ++this.nextSnackbar;
-        this.closureTabs.set(id, remaining);
-        bars.push({ id, source: 'tabs', message: this.closureMessage(remaining),
-          action: $r('app.string.phone_closure_undo'), finish: (undo: boolean) => this.finishClosure(id, undo) });
-      }
+      if (!remaining.length) { this.closureTabs.delete(item.id); continue; }
+      this.closureTabs.set(item.id, remaining);
+      bars.push({ id: item.id, source: item.source, message: this.closureMessage(remaining),
+        action: item.action, finish: item.finish });
     }
     this.snackbars = bars;
-    if (top !== bars[0]?.id) { this.startSnackbarTimer(); }
+    if (top !== bars[0]?.id) { this.startSnackbarTimer(false, true); }
   }
 
   private commitMemberClosures(ids: number[]): void {
@@ -8214,10 +8257,13 @@ struct PhoneBrowser {
       this.resolveClosure(tabs, false);
       return;
     }
-    const id = this.nextSnackbar + 1;
-    this.closureTabs.set(id, tabs);
-    this.postSnackbar('tabs', this.closureMessage(tabs), $r('app.string.phone_closure_undo'),
-      (undo: boolean) => this.finishClosure(id, undo));
+    // Later closures join the open bar, so one undo restores all of them.
+    const current = this.snackbars.find((item: PhoneSnackbarItem) => item.source === 'tabs');
+    const id = current?.id ?? ++this.nextSnackbar;
+    const all = (this.closureTabs.get(id) || []).concat(tabs);
+    this.closureTabs.set(id, all);
+    this.postSnackbar('tabs', this.closureMessage(all), $r('app.string.phone_closure_undo'),
+      (undo: boolean) => this.finishClosure(id, undo), id);
   }
 
   private groupHubSelection(request: GroupSelection, target?: string): void {
@@ -8586,8 +8632,8 @@ struct PhoneBrowser {
               PhoneActionButton({ source: this.loading ? $r('app.media.phone_close') : $r('app.media.phone_refresh'), label: this.loading ? '停止加载' : '刷新', activate: () => this.action(this.loading ? 'stop' : 'reload'), inMenu: true })
             }.width('100%').height(64).padding(8)
           }
-          this.menuItem($r('app.media.phone_menu_new_tab'), '打开新的标签页', () => this.switchMode(false))
-          this.menuItem($r('app.media.phone_menu_incognito'), '打开新的无痕式标签页', () => this.switchMode(true))
+          this.menuItem($r('app.media.phone_menu_new_tab'), '打开新的标签页', () => this.openNewTab(false))
+          this.menuItem($r('app.media.phone_menu_incognito'), '打开新的无痕式标签页', () => this.openNewTab(true))
           if (this.tabSheet) {
             this.menuItem($r('app.media.phone_menu_group'), '新建标签页组', () => this.hubCommand({ command: 'newGroup' }))
             this.menuItem($r('app.media.phone_close'), '关闭所有标签页', () => this.closeAllFromMenu(), this.hubTabs().length > 0)
@@ -11124,11 +11170,6 @@ struct PhoneBrowser {
             .hitTestBehavior(HitTestMode.None).accessibilityText('网页加载进度')
         }
       }
-      if (this.openingTab) {
-        PhoneForegroundTab({ page:this.openingTab, surface:this.privateMode ? this.colors.ntp : this.ntpSurface(),
-          rtl:i18n.isRTL(i18n.System.getSystemLanguage()), ready:this.showStartPage,
-          select:() => this.selectNewTab(), finish:() => { this.openingTab = undefined; } })
-      }
       }.width('100%').height('100%').backgroundColor(this.browserSurface()).enabled(this.navigationReady() || this.awaitingRestore && this.showStartPage)
         .hitTestBehavior(this.library || this.tabSheet ? HitTestMode.None : HitTestMode.Default)
         .accessibilityLevel(this.library || this.tabSheet ? 'no-hide-descendants' : 'auto')
@@ -11201,6 +11242,15 @@ struct PhoneBrowser {
           .borderRadius({topLeft:12*this.hubCornerFraction, topRight:12*this.hubCornerFraction,
             bottomLeft:20*this.hubCornerFraction, bottomRight:20*this.hubCornerFraction}).clip(true)
           .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+      }
+      // Cover the grid as well as the page, including while the old page is disabled.
+      if (this.openingTab) {
+        PhoneForegroundTab({ page:this.openingTab.page,
+          // The grid can still wear the regular tint. Private pages never do.
+          surface:this.openingTab.priv ? new PhoneColors().ntp : this.ntpSurface(),
+          rtl:i18n.isRTL(i18n.System.getSystemLanguage()),
+          ready:!this.tabSheet && this.showStartPage && this.activeId !== this.openingTab.source,
+          select:() => this.selectNewTab(), finish:() => { this.openingTab = undefined; } })
       }
       if (this.addingShortcut) { this.shortcutDialog() }
     }.id('phoneTabScene').width('100%').height('100%')
@@ -11655,6 +11705,8 @@ struct PhoneBrowser {
             (bar.source === 'tabs' && !this.library && !this.editing &&
               !(this.tabSheet ? this.hubPrivate : this.privateMode))) {
           PhoneSnackbar({ item: bar, wide: this.largeScreen,
+            // ForEach keeps the first item for an ID, so read the current text.
+            message: this.snackbars.find((item: PhoneSnackbarItem) => item.id === bar.id)?.message ?? bar.message,
             bottom: this.bottomInset + Math.max(this.getUIContext().px2vp(this.keyboardHeight), this.bottomInset +
               (!this.library && !this.tabSheet && !this.editing ?
                 this.groupBarHeight() + (this.toolbarAtBottom() ? 56 : 0) : 0)),

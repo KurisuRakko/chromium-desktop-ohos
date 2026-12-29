@@ -23,6 +23,7 @@ function scene(tabs = [{id: 1}, {id: 2}]) {
   const timers = new Map(), events = [], animations = [];
   const [Browser, Swipe] = runInNewContext(code, {
     EmptyContent() {}, settingsPageSpring: {}, phoneHaptic() {},
+    curves: {interpolatingSpring: velocity => ({velocity})},
     TouchType: {Down: 'down', Move: 'move', Up: 'up', Cancel: 'cancel'},
     setTimeout(fn, ms) { timers.set(++nextTimer, {fn, ms}); return nextTimer; },
     clearTimeout(id) { timers.delete(id); }
@@ -128,15 +129,23 @@ test('swiping a group closes all members only from the grouped tile', () => {
 });
 
 test('the next card can fill the gap before spring settlement, only once', () => {
-  for (const [dx, speed, delay] of [[144, 0, 200], [-193, -800, 0], [60, 1200, 110]]) {
-    const {view, animations, events, fire} = scene();
+  for (const [dx, speed, target, velocity] of [[144, 0, 232, 0], [-193, -800, -281, 800 / 88],
+    [60, 1200, 192, 1200 / 132], [150, -400, 238, 0]]) {
+    const {view, animations, events, fire, timers} = scene();
     view.release(dx, speed);
-    fire(delay);
+    // Even a fast flick stays on screen for the whole removal.
+    assert.deepEqual([...timers.values()].map(t => t.ms), [200]);
+    assert.deepEqual(events, []);
+    assert.equal(view.dragOffset, target);
+    assert.equal(view.fading, true);
+    assert.equal(animations.at(-1).curve.velocity, velocity);
+    fire(200);
     assert.deepEqual(events, ['close']);
-    animations[0].onFinish();
+    animations[1].onFinish();
     assert.deepEqual(events, ['close']);
     fire(900); // a vetoed card returns to its original position
     assert.equal(view.dragOffset, 0);
+    assert.equal(view.fading, false);
     assert.equal(view.closing, false);
   }
 });
@@ -153,6 +162,17 @@ test('no closure for a short reversed flick, a disabled card or an unmounted til
   animations.at(-1).onFinish();
   assert.equal(timers.size, 0);
   assert.deepEqual(events, []);
+});
+
+test('a dragged card stays readable up to the dismissal threshold and rises over its neighbors', () => {
+  const opacity = motion.slice(start).match(/\.opacity\((this\.fading .+)\)\n/)[1];
+  const at = dragOffset => runInNewContext('(function() { return ' + opacity + '; })')
+    .call({fading: false, dragOffset, widthVp: 176});
+  assert.equal(at(0), 1);
+  assert.ok(at(-144) > 0.8 && at(-144) < 1);
+  assert.ok(at(1000) >= 0.8);
+  assert.match(motion.slice(start), /onActionStart\(\(\) => this\.lift\(\)\)/);
+  assert.equal(browser.match(/\.zIndex\(this\.liftedTileId === tab\.id \? 1 : 0\)\.transition\(cardRemoval\(\)\)/g).length, 2);
 });
 
 test('a grid detached just as drag begins cancels both hold and reorder', () => {

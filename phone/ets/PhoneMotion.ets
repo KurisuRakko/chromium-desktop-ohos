@@ -14,7 +14,8 @@ export class PhoneMotionFrame extends FrameCallback {
 }
 
 // Use the settings stack spring for every app-authored transition. Drag
-// velocity still decides the destination, not the easing of the release.
+// velocity still decides the destination, not the easing of the release. Only
+// a swiped-away card also starts at the finger's speed.
 export const settingsPageSpring = curves.interpolatingSpring(0, 1, 342, 37);
 
 // Android 158 NewForegroundTabAnimationHostView expands a solid home surface,
@@ -118,6 +119,12 @@ export function settingsSearchTransition(wide: boolean): TransitionEffect {
   if (wide) { return fadeSurface(); }
   return TransitionEffect.translate({ x: '100%' }).combine(TransitionEffect.OPACITY)
     .animation({ curve: settingsPageSpring });
+}
+
+// No curve here: only removals inside animateTo fade out. Refreshed cards swap in place.
+export function cardRemoval(): TransitionEffect {
+  return TransitionEffect.asymmetric(TransitionEffect.IDENTITY,
+    TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.9, y: 0.9 })));
 }
 
 export function menuTransition(bottom: boolean): TransitionEffect {
@@ -470,6 +477,8 @@ export struct PhoneSwipeDismiss {
   @BuilderParam content: () => void = EmptyContent;
   @Prop enabledSwipe: boolean = true;
   dismiss: () => void = () => {};
+  // Draw the moving card over its neighbors. Only the grid can order its items.
+  lift: () => void = () => {};
   @State private dragOffset: number = 0;
   @State private fading: boolean = false;
   private widthVp: number = 1;
@@ -509,28 +518,33 @@ export struct PhoneSwipeDismiss {
       (distance >= 16 && Math.abs(speed) > 850 && dx * speed > 0));
     this.crossed = false;
     this.closing = close;
-    const travel = Math.max(this.widthVp + 16, distance);
+    const ui = this.getUIContext();
+    if (!close) {
+      ui.animateTo({ curve: settingsPageSpring }, () => { this.dragOffset = 0; });
+      return;
+    }
+    // Leave room to slide and fade after a long drag, too.
+    const travel = Math.max(this.widthVp + 16, distance + this.widthVp / 2);
     // TabListItemAnimator gives a removal 200 ms. The spring settles much
     // later, so don't stall the next tile while the card is already gone.
-    if (close) {
-      this.closeTimer = setTimeout(() => this.commitDismiss(),
-        Math.min(200, Math.ceil(1000 * (travel - distance) / Math.max(1, Math.abs(speed)))));
-    }
-    this.getUIContext().animateTo({ curve: settingsPageSpring,
-      onFinish: () => { if (close) { this.commitDismiss(); } } }, () => {
-      this.dragOffset = close ? Math.sign(dx) * travel : 0;
-      this.fading = close;
-    });
+    this.closeTimer = setTimeout(() => this.commitDismiss(), 200);
+    ui.animateTo({ curve: settingsPageSpring }, () => { this.fading = true; });
+    // interpolatingSpring takes the speed as a fraction of the remaining travel.
+    const velocity = Math.max(0, Math.sign(dx) * speed / (travel - distance));
+    ui.animateTo({ curve: curves.interpolatingSpring(velocity, 1, 342, 37),
+      onFinish: () => this.commitDismiss() }, () => { this.dragOffset = Math.sign(dx) * travel; });
   }
 
   build() {
     Stack() { this.content() }.width('100%')
       .onAreaChange((_old: Area, area: Area) => { this.widthVp = Math.max(1, Number(area.width)); })
-      .translate({ x: this.dragOffset }).opacity(this.fading ? 0 : Math.max(0.2, 1 - 0.8 * Math.abs(this.dragOffset) / 144))
+      .translate({ x: this.dragOffset })
+      .opacity(this.fading ? 0 : 1 - 0.2 * Math.min(1, Math.abs(this.dragOffset) / this.widthVp))
       // Let the enclosing Grid win horizontal drags after a long press.
       .onGestureJudgeBegin((info: GestureInfo) => info.type === GestureControl.GestureType.PAN_GESTURE &&
         (!this.enabledSwipe || this.closing) ? GestureJudgeResult.REJECT : GestureJudgeResult.CONTINUE)
       .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 12 })
+        .onActionStart(() => this.lift())
         .onActionUpdate((e: GestureEvent) => {
           if (!this.enabledSwipe || this.closing) { return; }
           this.dragOffset = e.offsetX;

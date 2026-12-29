@@ -81,6 +81,7 @@ export struct PhoneInactiveTabs {
   @State private selecting: boolean = false;
   @State private selected: string[] = [];
   @State private confirming: boolean = false;
+  @State private liftedCard: string = '';
   private settingsOnly: boolean = false;
   private scroller: Scroller = new Scroller();
 
@@ -201,7 +202,7 @@ export struct PhoneInactiveTabs {
 
   @Builder
   tile(card: InactiveCard) {
-    PhoneSwipeDismiss({ enabledSwipe: !this.selecting,
+    PhoneSwipeDismiss({ enabledSwipe: !this.selecting, lift: () => { this.liftedCard = card.key; },
       dismiss: () => this.act('close', [card]) }) {
       Column() {
         Row({ space: 7 }) {
@@ -249,7 +250,7 @@ export struct PhoneInactiveTabs {
               .columnStart(0).columnEnd(tabColumns(this.largeScreen, this.windowWidth).split(' ').length - 1)
           }
           ForEach(this.cards, (card: InactiveCard) => {
-            GridItem() { this.tile(card) }
+            GridItem() { this.tile(card) }.zIndex(this.liftedCard === card.key ? 1 : 0)
           }, (card: InactiveCard) => card.key + ':' + card.members.map((tab: PhoneTab) =>
             String(tab.id) + ':' + tab.title + ':' + (tab.groupName || '') + ':' + (tab.previewKey || '')).join('|'))
         }.id('phoneInactiveGrid').columnsTemplate(tabColumns(this.largeScreen, this.windowWidth))
