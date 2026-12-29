@@ -16,6 +16,8 @@ export interface PhoneSnackbarItem {
 export struct PhoneSnackbar {
   @Consume('phoneColors') colors: PhoneColors;
   item: PhoneSnackbarItem = { id: 0, source: 'notice', message: '' };
+  // A closure bar updates its text in place while its ID stays the same.
+  @Prop message: ResourceStr = '';
   @Prop bottom: number = 0;
   @Prop wide: boolean = false;
   finish: (undo: boolean) => void = () => {};
@@ -27,7 +29,7 @@ export struct PhoneSnackbar {
         PhoneMessageBanner({ messageKey: String(this.item.id), horizontalOnly: true,
           dismiss: () => this.finish(false), hold: this.hold }) {
           Row() {
-            Text(this.item.message).fontSize(14).lineHeight(20).fontColor(this.colors.ink)
+            Text(this.message).fontSize(14).lineHeight(20).fontColor(this.colors.ink)
               .maxLines(this.item.source === 'fullscreen' ? 5 : 2)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               .margin({ left: 24, right: this.item.action ? 0 : 24, top: 14, bottom: 14 })

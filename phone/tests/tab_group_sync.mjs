@@ -114,19 +114,18 @@ test('group close uses the Android template including the unnamed and mixed-grou
     ['app.string.phone_groups_closed_saved','2 个标签页分组和 1 个标签页']);
 });
 
-test('revisit cancels only its original pending member IDs, even below a newer undo bar', () => {
+test('revisit removes only its own members from the shared undo bar', () => {
   const m=closureModel();
   m.showClosure([hidden(1,'g'),hidden(2,'g'),hidden(3,'h')]);
-  const old=m.snackbars[0];
+  const {id}=m.snackbars[0];
   m.showClosure([{id:4,title:'single'}]);
-  const newer=m.snackbars[0];
   m.removeClosureIds([1,2]);
-  old.finish(false);
   assert.deepEqual(m.sent, []);
-  assert.equal(m.snackbars[0],newer);
-  m.dismissSnackbar(newer.id,true);
-  m.dismissSnackbar(m.snackbars[0].id,false);
-  assert.deepEqual(m.sent,[['undoPhoneClose',[4]],['commitPhoneClose',[3]]]);
+  assert.equal(m.snackbars.length,1);
+  assert.equal(m.snackbars[0].id,id);
+  assert.deepEqual(m.snackbars[0].message,['app.string.phone_groups_closed_saved','1 个标签页分组和 1 个标签页']);
+  m.dismissSnackbar(id,true);
+  assert.deepEqual(m.sent,[['undoPhoneClose',[3,4]]]);
   assert.equal(m.closureTabs.size,0);
 });
 
@@ -153,6 +152,80 @@ test('closing remaining members first settles prior individual closures of that 
   assert.deepEqual(m.sent,[['commitPhoneClose',[1]]]);
   m.dismissSnackbar(m.snackbars[0].id,true);
   assert.deepEqual(m.sent,[['commitPhoneClose',[1]],['undoPhoneClose',[3]]]);
+});
+
+function timedClosures() {
+  const start=browser.indexOf('  private resolveClosure(');
+  const end=browser.indexOf('  private groupHubSelection(',start);
+  const clock={now:0}, jobs=new Map();
+  let next=0;
+  const Model=runInNewContext(stripTypeScriptTypes('(class {\n'+browser.slice(start,end)+'\n})'),{
+    $r:(key,...args)=>[key,...args], Date:{now:()=>clock.now},
+    accessibility:{isOpenAccessibilitySync:()=>!!clock.accessible},
+    setTimeout(fn,ms){ jobs.set(++next,{fn,at:clock.now+ms}); return next; }, clearTimeout(id){ jobs.delete(id); }
+  });
+  const sent=[];
+  const m=Object.assign(new Model(),{pageVisible:true,tabSheet:true,hubPrivate:false,nextSnackbar:0,snackbars:[],
+    closureTabs:new Map(),closureDeadline:0,send:(action,json)=>sent.push([action,JSON.parse(json)])});
+  const advance=ms=>{
+    clock.now+=ms;
+    for (const [id,job] of [...jobs]) { if (job.at<=clock.now) { jobs.delete(id); job.fn(); } }
+  };
+  return {m,sent,advance,clock};
+}
+
+test('consecutive closures share one bar, restart its timer and undo together', () => {
+  const {m,sent,advance}=timedClosures();
+  m.showClosure([{id:1,title:'one'}]);
+  const {id}=m.snackbars[0];
+  advance(4000);
+  m.showClosure([{id:2,title:'two'}]);
+  advance(4000);
+  m.showClosure([{id:3,title:'three'}]);
+  assert.equal(m.snackbars.length,1);
+  assert.equal(m.snackbars[0].id,id);
+  assert.deepEqual(m.snackbars[0].message,['app.string.phone_tabs_closed',3]);
+  advance(4999);
+  assert.deepEqual(sent,[]);
+  m.emptyRegularHub=true;
+  m.dismissSnackbar(id,true);
+  assert.deepEqual(sent,[['undoPhoneClose',[1,2,3]]]);
+  assert.equal(m.keepHubOnUndo,true);
+  m.showClosure([{id:4,title:'four'}]);
+  m.showClosure([{id:5,title:'five'}]);
+  advance(5000);
+  assert.deepEqual(sent.at(-1),['commitPhoneClose',[4,5]]);
+  assert.equal(m.snackbars.length,0);
+});
+
+test('an expired closure never resurfaces from below another message', () => {
+  const {m,sent,advance,clock}=timedClosures();
+  const finished=[];
+  m.showClosure([{id:1,title:'one'}]);
+  m.postSnackbar('downloads','deleted','undo',undo=>finished.push(undo));
+  advance(10000);
+  assert.deepEqual(finished,[false]);
+  assert.deepEqual(sent,[['commitPhoneClose',[1]]]);
+  assert.equal(m.snackbars.length,0);
+  // A brief message returns only the rest of the undo window.
+  m.showClosure([{id:2,title:'two'}]);
+  m.postSnackbar('notice','notice');
+  advance(3000);
+  assert.equal(m.snackbars[0].source,'tabs');
+  advance(2000);
+  assert.deepEqual(sent.at(-1),['commitPhoneClose',[2]]);
+  clock.accessible=true;
+  m.showClosure([{id:3,title:'three'}]);
+  advance(29999);
+  assert.equal(m.snackbars.length,1);
+  advance(1);
+  assert.equal(m.snackbars.length,0);
+});
+
+test('the bar reads its live message, as ForEach keeps the first item for an ID', () => {
+  const snackbar=readFileSync(new URL('../ets/PhoneSnackbar.ets',import.meta.url),'utf8');
+  assert.match(snackbar,/@Prop message: ResourceStr[\s\S]*Text\(this\.message\)/);
+  assert.match(browser,/message: this\.snackbars\.find\([\s\S]{0,80}item\.id === bar\.id\)\?\.message/);
 });
 
 test('native closing groups cancel in place, detached groups reopen and empty hubs remain interactive', () => {

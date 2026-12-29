@@ -13,19 +13,19 @@ function browserMethod(name) {
   assert.ok(start >= 0 && end > start);
   return browser.slice(start, end + 4);
 }
-const methods = ['selectNewTab', 'runShortcut'].map(browserMethod);
+const methods = ['selectNewTab', 'endOpening', 'openNewTab', 'runShortcut'].map(browserMethod);
 const Browser = runInNewContext(stripTypeScriptTypes('(class Browser {\n' + methods.join('\n') + '\n})'));
 const start = motion.indexOf('export struct PhoneForegroundTab');
 const component = motion.slice(start, motion.indexOf('\n  build()', start))
     .replace('export struct', 'class').replace(/@(?:State|Prop|Watch\('reveal'\)) /g, '');
 const spring = {};
 
-function scene(overrides = {}) {
+function scene(overrides = {}, start = tab => tab.runShortcut()) {
   const page = { x:0, y:40, width:360, height:640, bottomControls:80 };
   const frames = [], animations = [], selections = [];
   const tab = Object.assign(new Browser(), {
-    shortcutAction:'打开新的标签页', activeId:7, privateMode:false, pageBounds:() => page,
-    switchMode:incognito => selections.push(incognito)
+    shortcutAction:'打开新的标签页', activeId:7, privateMode:false, tabSheet:false, pageBounds:() => page,
+    hideVisibleKeyboard() {}, switchMode:incognito => selections.push(incognito)
   }, overrides);
   let timeout, delay;
   const View = runInNewContext(stripTypeScriptTypes('(' + component + '})'), {
@@ -39,7 +39,7 @@ function scene(overrides = {}) {
       animateTo(options, apply) { animations.push(options); apply(); }
     })
   });
-  tab.runShortcut();
+  start(tab);
   if (tab.openingTab) { view.aboutToAppear(); }
   return {tab, view, frames, animations, selections, delay:() => delay, expire:() => timeout?.()};
 }
@@ -107,6 +107,77 @@ test('leaving the page during expansion cancels both handoff paths', () => {
   expire();
   animations[0].onFinish();
   assert.deepEqual(selections, []);
+});
+
+function gridScene(priv = false, overrides = {}) {
+  return scene({
+    tabSheet:true, windowWidth:360, windowHeight:780, activePrivate:3, regularState:{tabs:[{id:7}], active:0},
+    ...overrides
+  }, tab => tab.openNewTab(priv));
+}
+
+test('a new tab from the grid covers the window before it is requested, exactly once', () => {
+  for (const priv of [false, true]) {
+    const {tab, frames, animations, selections, expire} = gridScene(priv);
+    assert.deepEqual({...tab.openingTab.page}, {x:0, y:0, width:360, height:780, bottomControls:0});
+    tab.openNewTab(priv);
+    frames[0].run();
+    tab.openNewTab(!priv);
+    assert.deepEqual(selections, []);
+    // A closure committed behind the cover may change the active tab.
+    tab.activeId = 9;
+    expire();
+    animations[0].onFinish();
+    tab.openNewTab(priv);
+    assert.deepEqual(selections, [priv]);
+    assert.equal(tab.openingTab.source, priv ? 3 : 7);
+    // A failed request must not leave the cover behind.
+    expire();
+    assert.equal(tab.openingTab, undefined);
+  }
+});
+
+test('leaving the grid animation early still opens its tab once', () => {
+  for (const covered of [false, true]) {
+    // An empty grid has no active tab and stays open until the model answers.
+    const {tab, view, frames, animations, selections} = gridScene(false, {activeId:-1, regularState:{tabs:[], active:-1}});
+    frames[0].run();
+    if (covered) { animations[0].onFinish(); }
+    tab.endOpening();
+    tab.endOpening();
+    view.aboutToDisappear();
+    animations[0].onFinish();
+    assert.deepEqual(selections, [false]);
+    assert.equal(tab.openingTab, undefined);
+  }
+  const shortcut = scene();
+  shortcut.tab.endOpening();
+  assert.deepEqual(shortcut.selections, []);
+  assert.equal(shortcut.tab.openingTab, undefined);
+});
+
+test('another destination drops the grid cover, and tablets keep their own transition', () => {
+  const {tab, frames, animations, selections} = gridScene();
+  frames[0].run();
+  tab.tabSheet = false;
+  animations[0].onFinish();
+  assert.deepEqual(selections, []);
+  assert.equal(tab.openingTab, undefined);
+  const tablet = gridScene(true, {largeScreen:true});
+  assert.deepEqual(tablet.selections, [true]);
+  assert.equal(tablet.frames.length, 0);
+});
+
+test('the cover is drawn over the grid and waits for a different tab', () => {
+  const cover = browser.indexOf('PhoneForegroundTab({');
+  assert.ok(cover > browser.indexOf('if (!this.groupFromPage) { this.tabGrid() }'));
+  assert.ok(cover < browser.indexOf("}.id('phoneTabScene')"));
+  const ready = browser.slice(cover).match(/ready:(.+),\n/)[1];
+  const page = {tabSheet:false, showStartPage:true, activeId:8, openingTab:{source:7}};
+  const isReady = overrides => runInNewContext('(function() { return ' + ready + '; })')
+    .call({...page, ...overrides});
+  assert.equal(isReady(), true);
+  for (const change of [{tabSheet:true}, {activeId:7}, {showStartPage:false}]) { assert.equal(isReady(change), false); }
 });
 
 const hubMethods = ['animateTab', 'resetTabMotion', 'presentRegular'].map(browserMethod).join('\n');
