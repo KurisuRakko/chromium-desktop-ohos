@@ -13,6 +13,7 @@ export function showStrip(tablet: boolean, width: number): boolean {
 export interface TabletToolbar {
   back: boolean;
   shortcut: boolean;
+  extensions: boolean;
   account: boolean;
   reload: boolean;
   forward: boolean;
@@ -32,12 +33,13 @@ export function tabletToolbar(width: number, homeEnabled: boolean, shortcutEnabl
   };
   const back = take();
   const shortcut = shortcutEnabled && take();
+  const extensions = !incognito && take();
   const account = !incognito && take();
   const reload = take();
   const forward = take();
   const home = homeEnabled && take();
   const bookmark = showBookmark && take();
-  return {back, shortcut, account, reload, forward, home, bookmark};
+  return {back, shortcut, extensions, account, reload, forward, home, bookmark};
 }
 
 export interface TabletLocation {

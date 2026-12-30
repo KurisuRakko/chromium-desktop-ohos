@@ -15,6 +15,8 @@ export interface PhoneExtension {
   canRemove: boolean;
   canRun?: boolean;
   hasOptions?: boolean;
+  // PNG data URL.
+  icon?: string;
   warnings: string[];
 }
 
@@ -74,6 +76,10 @@ export function extensionError(status: string): string {
   }
 }
 
+export function extensionIcon(item: PhoneExtension): ResourceStr {
+  return item.icon || $r('app.media.phone_menu_extensions');
+}
+
 // Accept one folder from the system picker and nothing that decodes to
 // another location. The browser checks the path again before copying.
 export function extensionFolder(uri: string): string {
@@ -95,6 +101,7 @@ export struct PhoneExtensions {
   @Prop inTab: boolean = true;
   send: (value: string) => void = () => {};
   dismiss: () => void = () => {};
+  openStore: () => void = () => {};
   @State private view: ExtensionReply = { request: '', status: '' };
   @State private pending: string = '';
   @State private prompt: number = 0;
@@ -364,7 +371,7 @@ export struct PhoneExtensions {
       PreferenceHeading({ label: '已安装' })
       PreferenceGroup() {
         ForEach(this.view.items, (item: PhoneExtension) => {
-          PreferenceRow({ label: item.name, summary: this.stateLabel(item) + ' · ' + item.version,
+          PreferenceRow({ label: item.name, icon: extensionIcon(item), summary: this.stateLabel(item) + ' · ' + item.version,
             highlighted: this.detailsId === item.id, open: () => this.details(item) })
           if (this.detailsId === item.id) { this.controls(item) }
         }, (item: PhoneExtension) => this.view.request + item.id)
@@ -372,8 +379,11 @@ export struct PhoneExtensions {
     } else {
       Column({ space: 8 }) {
         Text('尚未安装扩展程序').fontSize(18).lineHeight(24).fontWeight(FontWeight.Medium).fontColor(this.colors.ink)
-        Text('仅显示采用 Manifest V3 的扩展程序。').fontSize(14).lineHeight(20).fontColor(this.colors.subtle)
-      }.width('100%').padding({ left: 32, right: 32, top: 64 })
+        Text('可从 Chrome 应用商店添加。仅支持采用 Manifest V3 的扩展程序。').fontSize(14).lineHeight(20).fontColor(this.colors.subtle)
+      }.width('100%').padding({ left: 32, right: 32, top: 64, bottom: 24 })
+      PreferenceGroup() {
+        PreferenceRow({ label: '打开 Chrome 应用商店', open: () => this.openStore() })
+      }
     }
   }
 
@@ -400,6 +410,10 @@ export struct PhoneExtensions {
 export struct PhoneExtensionPanel {
   @Consume('phoneColors') colors: PhoneColors;
   @Prop @Watch('receive') reply: ExtensionReply;
+  @Prop @Watch('refresh') refreshKey: number = 0;
+  @Prop bottomInset: number = 0;
+  // Zero fills the sheet.
+  @Prop maxHeight: number = 0;
   @State private view: ExtensionReply = { request: '', status: '' };
   @State private message: string = '';
   private request: string = '';
@@ -407,8 +421,13 @@ export struct PhoneExtensionPanel {
   send: (value: string) => void = () => {};
   run: (request: string, command: string) => void = () => {};
   manage: () => void = () => {};
+  openStore: () => void = () => {};
 
   aboutToAppear(): void {
+    this.refresh();
+  }
+  private refresh(): void {
+    clearTimeout(this.timer);
     this.request = util.generateRandomUUID(true);
     this.timer = setTimeout(() => { this.message = '无法获取扩展程序，请重试。'; }, 15000);
     this.send(JSON.stringify({ operation: 'list', request: this.request } as ExtensionCommand));
@@ -434,21 +453,41 @@ export struct PhoneExtensionPanel {
       tab: this.view.tab, navigation: this.view.navigation } as ExtensionCommand));
   }
 
+  // The popup follows the row heights below. Larger text only makes the list scroll.
+  private panelHeight(): string | number {
+    if (!this.maxHeight) { return '100%'; }
+    const list = this.enabledItems().reduce((height: number, item: PhoneExtension) => height + (item.canRun ? 58 : 74), 0);
+    return Math.min(this.maxHeight, Math.max(320, list + 212));
+  }
+
   build() {
-    Scroll() {
+    Column() {
+      Text('扩展程序').fontSize(22).fontColor(this.colors.ink).width('100%').height(72).padding({ left: 32, right: 32 })
+      Scroll() {
+        Column() {
+          if (this.message) {
+            Text(this.message).width('100%').fontSize(14).lineHeight(20).fontColor(this.colors.subtle)
+              .padding({ left: 32, right: 32, bottom: 16 })
+          } else if (this.view.items && !this.enabledItems().length) {
+            Column({ space: 8 }) {
+              Text('没有已启用的扩展程序').width('100%').fontSize(16).lineHeight(24).fontColor(this.colors.ink)
+              Text('可从 Chrome 应用商店添加，或在管理页面中启用。').width('100%').fontSize(14).lineHeight(20).fontColor(this.colors.subtle)
+            }.width('100%').padding({ left: 32, right: 32, bottom: 16 })
+          }
+          PreferenceGroup() {
+            ForEach(this.enabledItems(), (item: PhoneExtension) => {
+              PreferenceRow({ label: item.name, icon: extensionIcon(item), summary: item.canRun ? '' : '无法在此页面上使用',
+                open: () => this.start(item) })
+            }, (item: PhoneExtension) => this.view.request + item.id)
+          }
+        }.width('100%')
+      }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
       Column() {
-        Text('扩展程序').fontSize(22).fontColor(this.colors.ink).width('100%').padding({ left: 32, right: 32, top: 24, bottom: 16 })
-        if (this.message || (this.view.items && !this.enabledItems().length)) {
-          Text(this.message || '没有已启用的扩展程序').fontSize(14).lineHeight(20).fontColor(this.colors.subtle)
-            .width('100%').padding({ left: 32, right: 32, bottom: 16 })
-        }
         PreferenceGroup() {
-          ForEach(this.enabledItems(), (item: PhoneExtension) => {
-            PreferenceRow({ label: item.name, summary: item.canRun ? '' : '无法在此页面上使用', open: () => this.start(item) })
-          }, (item: PhoneExtension) => this.view.request + item.id)
+          PreferenceRow({ label: '打开 Chrome 应用商店', open: () => this.openStore() })
           PreferenceRow({ label: '管理扩展程序', open: () => this.manage() })
         }
-      }.width('100%').padding({ bottom: 24 })
-    }.width('100%').constraintSize({ maxHeight: '100%' }).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
+      }.width('100%').padding({ top: 8, bottom: this.bottomInset + 16 })
+    }.width('100%').height(this.panelHeight())
   }
 }

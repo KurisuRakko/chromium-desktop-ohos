@@ -236,3 +236,167 @@ test('the panel runs one extension against the page it listed', () => {
   receive({ request: 'request-1', status: 'ok', items: [] });
   assert.equal(panel.enabledItems().length, 2);
 });
+
+function panelFixture() {
+  const sent = [];
+  let serial = 0;
+  const panel = runInNewContext(panelLogic, { util: { generateRandomUUID: () => `request-${++serial}` },
+    setTimeout: () => 1, clearTimeout() {}, $r: name => name });
+  Object.assign(panel, { send: value => sent.push(JSON.parse(value)) });
+  panel.aboutToAppear();
+  const receive = (items, request = sent.at(-1).request) => {
+    panel.reply = { request, status: 'ok', items };
+    panel.receive();
+  };
+  return { panel, sent, receive };
+}
+
+test('a refresh keeps the current rows and ignores the list it replaced', () => {
+  const { panel, sent, receive } = panelFixture();
+  receive([item]);
+  panel.refresh();
+  panel.refresh();
+  assert.equal(panel.enabledItems().length, 1);
+  receive([], sent[1].request);
+  assert.equal(panel.enabledItems().length, 1);
+  receive([item, { ...item, id: 'b'.repeat(32) }]);
+  assert.equal(panel.enabledItems().length, 2);
+});
+
+test('the popup grows with its rows inside the available height and the sheet fills its detent', () => {
+  const { panel, receive } = panelFixture();
+  receive(Array(5).fill({ ...item, canRun: true }));
+  assert.equal(panel.panelHeight(), '100%');
+  panel.maxHeight = 900;
+  const five = panel.panelHeight();
+  assert.ok(five > 320 && five < 900);
+  panel.refresh();
+  receive([]);
+  assert.equal(panel.panelHeight(), 320);
+  panel.maxHeight = 240;
+  assert.equal(panel.panelHeight(), 240);
+  panel.maxHeight = 900;
+  panel.refresh();
+  receive(Array(40).fill(item));
+  assert.equal(panel.panelHeight(), 900);
+});
+
+test('an extension without an icon uses the menu icon', () => {
+  const start = source.indexOf('export function extensionIcon');
+  const icon = runInNewContext('(' + stripTypeScriptTypes(source.slice(start, source.indexOf('\n}', start) + 2)
+    .replace('export ', '')) + ')', { $r: name => name });
+  assert.equal(icon({ ...item, icon: 'data:image/png;base64,AA' }), 'data:image/png;base64,AA');
+  assert.equal(icon({ ...item, icon: '' }), 'app.media.phone_menu_extensions');
+  assert.equal(icon(item), 'app.media.phone_menu_extensions');
+});
+
+const browser = readFileSync(new URL('../ets/PhoneBrowser.ets', import.meta.url), 'utf8');
+const layoutSource = readFileSync(new URL('../ets/PhoneLayout.ets', import.meta.url), 'utf8');
+const extract = (text, head) => {
+  const start = text.indexOf(head);
+  assert.ok(start >= 0, head);
+  const indent = head.match(/^ */)[0];
+  return text.slice(start, text.indexOf('\n' + indent + '}', start) + indent.length + 2);
+};
+const browserCode = stripTypeScriptTypes(extract(layoutSource, 'export function tabletToolbar').replace('export ', '') +
+  '\nnew class {\n' + ['openExtensions', 'openWebStore', 'dismissToolbarPopup', 'onPrivateModeChanged', 'homeOverlayChanged',
+  'readLayout', 'onBackPress', 'shouldShowToolbarShortcut', 'tabletButtons', 'showingScene']
+  .map(name => extract(browser, '  ' + (name === 'onBackPress' ? '' : 'private ') + name + '(')).join('\n') +
+  '\nnotice(state) {\n' + extract(browser, '      if (state.extensionNotice) {') + '\n}\n}');
+
+function browserPage(overrides = {}) {
+  const actions = [], notices = [];
+  const page = runInNewContext(browserCode, {
+    display: { getDefaultDisplaySync: () => ({ width: 1, height: 1, densityPixels: 1 }) },
+    tabletDisplay: () => page.nextLarge });
+  Object.assign(page, {
+    activeId: 3, windowWidth: 840, windowHeight: 900, largeScreen: true, nextLarge: true, landscape: false, library: '',
+    extensionSheet: false, libraryChange: 0, showHome: true, shortcutEnabled: true, shortcutAction: '扩展程序',
+    currentUrl: 'https://example.org/', canSharePage: () => true, stripHeight: () => 40, toolbarTop: () => 80,
+    nativeScene: () => '', updateWindowPrivacy() {}, syncBarColors() {}, showNotice: text => notices.push(text),
+    action: (...args) => actions.push(args),
+    getUIContext: () => ({ px2vp: value => value, getComponentUtils: () => ({ getRectangleById: () => {
+      if (!page.tabletButtons().extensions) { throw new Error('missing'); }
+      return { windowOffset: { x: 640, y: 84 }, size: { width: 48, height: 48 } };
+    } }) }), ...overrides });
+  return { page, actions, notices };
+}
+
+test('a large screen anchors the list to its button and a phone uses the sheet', () => {
+  const { page } = browserPage({ menuOpen: true });
+  page.openExtensions();
+  assert.equal(page.menuOpen, false);
+  assert.equal(page.extensionSheet, false);
+  assert.equal(page.toolbarPopup.x + page.toolbarPopup.width, 688);
+  assert.equal(page.toolbarPopup.edge, 136);
+  const narrow = browserPage({ windowWidth: 340 }).page;
+  narrow.openExtensions();
+  assert.deepEqual([narrow.toolbarPopup.x, narrow.toolbarPopup.width], [8, 324]);
+  const hidden = browserPage({ windowWidth: 400, shortcutAction: '翻译' }).page;
+  assert.equal(hidden.tabletButtons().extensions, false);
+  hidden.openExtensions();
+  assert.equal(hidden.toolbarPopup.x + hidden.toolbarPopup.width, 392);
+  const phone = browserPage({ largeScreen: false, windowWidth: 360 }).page;
+  phone.openExtensions();
+  assert.equal(phone.extensionSheet, true);
+  assert.equal(phone.toolbarPopup, undefined);
+  const incognito = browserPage({ privateMode: true }).page;
+  incognito.openExtensions();
+  assert.equal(incognito.toolbarPopup, undefined);
+});
+
+test('back, another tab, incognito, the tab grid and a fold close the list', () => {
+  assert.match(browser, /@Watch\('dismissToolbarPopup'\) activeId/);
+  assert.match(browser, /@Watch\('homeOverlayChanged'\) tabSheet/);
+  assert.match(browser, /@Watch\('onPrivateModeChanged'\) privateMode/);
+  const resized = { getWindowProperties: () => ({ windowRect: { width: 700, height: 800 } }) };
+  const fold = page => { page.nextLarge = false; page.readLayout(resized); };
+  for (const close of [page => assert.equal(page.onBackPress(), true), page => page.dismissToolbarPopup(),
+    page => page.onPrivateModeChanged(), page => { page.tabSheet = true; page.homeOverlayChanged(); }, fold]) {
+    const { page } = browserPage();
+    page.openExtensions();
+    assert.ok(page.toolbarPopup);
+    close(page);
+    assert.equal(page.toolbarPopup, undefined);
+    assert.equal(page.extensionSheet, false);
+  }
+  const { page } = browserPage({ largeScreen: false, windowWidth: 360 });
+  page.openExtensions();
+  page.readLayout(resized);
+  assert.equal(page.largeScreen, true);
+  assert.equal(page.extensionSheet, false);
+  assert.equal(page.toolbarPopup, undefined);
+});
+
+test('the extensions shortcut does not duplicate the large screen button', () => {
+  const { page } = browserPage();
+  assert.equal(page.tabletButtons().shortcut, false);
+  assert.equal(page.tabletButtons().extensions, true);
+  page.shortcutAction = '翻译';
+  assert.equal(page.tabletButtons().shortcut, true);
+  page.privateMode = true;
+  assert.equal(page.tabletButtons().extensions, false);
+  Object.assign(page, { privateMode: false, largeScreen: false, shortcutAction: '扩展程序' });
+  assert.equal(page.shouldShowToolbarShortcut(), true);
+});
+
+test('the store opens in a new tab and leaves the list and the overlay manager', () => {
+  for (const [largeScreen, library] of [[true, ''], [false, ''], [false, 'extensions']]) {
+    const { page, actions } = browserPage({ largeScreen });
+    if (!library) { page.openExtensions(); }
+    page.library = library;
+    page.openWebStore();
+    assert.deepEqual([page.toolbarPopup, page.extensionSheet, page.library], [undefined, false, '']);
+    assert.deepEqual(actions, [['new', 'https://chromewebstore.google.com/']]);
+  }
+});
+
+test('an install notice is always shown and refreshes only a visible list', () => {
+  for (const [state, refreshes] of [[{}, 0], [{ extensionSheet: true }, 1], [{ toolbarPopup: { kind: 'extensions' } }, 1],
+    [{ toolbarPopup: { kind: 'tabs' } }, 0], [{ library: 'extensions' }, 1], [{ nativeScene: () => 'extensions' }, 1]]) {
+    const { page, notices } = browserPage(state);
+    page.notice({ extensionNotice: '已添加' });
+    assert.deepEqual(notices, ['已添加']);
+    assert.equal(page.libraryChange, refreshes);
+  }
+});

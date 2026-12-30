@@ -192,17 +192,25 @@ export struct PreferenceRow {
   @Prop highlighted: boolean = false;
   @Prop summary: string = '';
   @Prop searchResult: boolean = false;
+  @Prop icon: ResourceStr = '';
   open: () => void = () => {};
 
   build() {
     Button({ type: ButtonType.Normal }) {
-      Column({ space: 3 }) {
-        Text(this.label).fontSize(16).fontColor(this.highlighted ? this.colors.folderInk : this.colors.ink).width('100%')
-          .lineHeight(this.searchResult ? '24fp' : undefined).maxLines(this.searchResult ? 2 : undefined).textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (this.summary) {
-          Text(this.summary).fontSize(14).fontColor(this.highlighted ? this.colors.folderInk : this.colors.subtle).width('100%')
-            .lineHeight(this.searchResult ? '20fp' : undefined).maxLines(this.searchResult ? 2 : undefined).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Row({ space: 16 }) {
+        if (this.icon) {
+          Image(this.icon).width(32).height(32).objectFit(ImageFit.Contain).fillColor(this.colors.subtle)
+            .focusable(false).accessibilityLevel('no')
         }
+        Column({ space: 3 }) {
+          Text(this.label).fontSize(16).fontColor(this.highlighted ? this.colors.folderInk : this.colors.ink).width('100%')
+            .lineHeight(this.searchResult ? '24fp' : undefined).maxLines(this.searchResult ? 2 : (this.icon ? 1 : undefined))
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.summary) {
+            Text(this.summary).fontSize(14).fontColor(this.highlighted ? this.colors.folderInk : this.colors.subtle).width('100%')
+              .lineHeight(this.searchResult ? '20fp' : undefined).maxLines(this.searchResult ? 2 : undefined).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }.layoutWeight(1)
       }.width('100%')
     }.width('100%').constraintSize({ minHeight: this.summary ? 72 : 56 })
       .padding({ left: 16, right: 16, top: this.searchResult && !this.summary ? 16 : 12,

@@ -32,15 +32,19 @@ test('strip reveals the selected tab with minimal scrolling after creation and r
   assert.equal(layout.stripScrollTarget(240, 480, 160, 1, 3), 0);
 });
 
-test('tablet toolbar reserves the location bar and gives the account button priority over reload', () => {
+test('tablet toolbar reserves the location bar and ranks extensions and the account button above reload', () => {
   const buttons = (w, priv = false) => layout.tabletToolbar(w, true, true, priv, true);
-  assert.deepEqual(buttons(448), {back:true, shortcut:true, account:true, reload:false,
+  assert.deepEqual(buttons(448), {back:true, shortcut:true, extensions:true, account:false, reload:false,
     forward:false, home:false, bookmark:false});
-  assert.equal(buttons(600).bookmark, false);
-  assert.equal(buttons(640).bookmark, true);
+  assert.equal(buttons(400).extensions, false);
+  assert.equal(buttons(496).account, true);
+  assert.equal(buttons(496).reload, false);
+  assert.equal(buttons(640).bookmark, false);
+  assert.equal(buttons(688).bookmark, true);
   assert.equal(buttons(600, true).bookmark, true);
   assert.equal(buttons(1220, true).account, false);
-  assert.equal(layout.tabletToolbar(600, true, false, false, true).bookmark, true);
+  assert.equal(buttons(1220, true).extensions, false);
+  assert.equal(layout.tabletToolbar(640, true, false, false, true).bookmark, true);
   assert.equal(layout.tabletToolbar(600, true, false, false, false).account, true);
   for (let width = 304; width <= 1400; ++width) {
     const occupied = Object.values(buttons(width)).filter(Boolean).length * 48;

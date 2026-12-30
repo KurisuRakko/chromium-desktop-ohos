@@ -375,6 +375,7 @@ interface BrowserState extends PhoneSiteDetails {
   paintAnchor?: number;
   paintViewport?: number;
   extensionReply?: ExtensionReply;
+  extensionNotice?: string;
   privatePasswords?: PrivatePasswordReply;
   pendingClosedTabs?: ClosedHubTab[];
   phoneResolvedClosures?: number[];
@@ -1284,6 +1285,13 @@ struct PhoneBrowser {
           this.extensionRun = '';
           const error = extensionError(state.extensionReply.status);
           if (error) { this.showNotice(error); }
+        }
+        return;
+      }
+      if (state.extensionNotice) {
+        this.showNotice(state.extensionNotice);
+        if (this.showingScene('extensions') || this.extensionSheet || this.toolbarPopup?.kind === 'extensions') {
+          ++this.libraryChange;
         }
         return;
       }
@@ -2555,6 +2563,7 @@ struct PhoneBrowser {
     if (this.pendingStartupPaint) { this.attachStartupPaint(); }
     this.landscape = wide;
     this.largeScreen = tablet;
+    if (tablet) { this.extensionSheet = false; }
     this.syncBarColors();
   }
 
@@ -4268,6 +4277,12 @@ struct PhoneBrowser {
         }.id('phoneToolbarShortcut').width(48).height(48)
           .priorityGesture(LongPressGesture({ duration: 500 }).onAction(() => this.openToolbarMenu('shortcut', 'phoneToolbarShortcut')))
       }
+      if (this.largeScreen && this.tabletButtons().extensions) {
+        Stack() {
+          PhoneActionButton({ source: $r('app.media.phone_menu_extensions'), label: '扩展程序', tint: this.toolbarInk(),
+            activate: () => this.openExtensions() })
+        }.id('phoneToolbarExtensions').width(48).height(48)
+      }
       if (this.largeScreen && this.tabletButtons().account) {
         Button({ type: ButtonType.Circle }) { this.accountAvatar(24, true) }
           .width(48).height(48).padding(0).backgroundColor(Color.Transparent)
@@ -4297,7 +4312,7 @@ struct PhoneBrowser {
 
   private shouldShowToolbarShortcut(): boolean {
     if (!this.shortcutEnabled || this.showStartPage) { return false; }
-    if (this.largeScreen && (this.shortcutAction === '添加到书签' ||
+    if (this.largeScreen && (this.shortcutAction === '添加到书签' || this.shortcutAction === '扩展程序' ||
         (this.shortcutAction === '打开新的标签页' && this.stripHeight() > 0))) { return false; }
     if (this.shortcutAction === '打开新的标签页') { return true; }
     return this.canSharePage() && (!this.privateMode || !['翻译', '扩展程序'].includes(this.shortcutAction));
@@ -8534,6 +8549,7 @@ struct PhoneBrowser {
   // omnibox on its own text-anchored system context menu.
   private dismissToolbarPopup(): void {
     this.toolbarPopup = undefined;
+    this.extensionSheet = false;
   }
 
   private openToolbarMenu(kind: string, id: string): void {
@@ -8625,31 +8641,40 @@ struct PhoneBrowser {
     }
   }
 
+  private toolbarPopupRoom(popup: ToolbarPopup): number {
+    return Math.max(0, this.windowHeight - popup.edge - (popup.bottom ? this.topInset : this.bottomInset) - 8);
+  }
+
   @Builder
   toolbarPopupMenu(popup: ToolbarPopup) {
     Stack({ alignContent: popup.bottom ? Alignment.BottomStart : Alignment.TopStart }) {
       Column().width('100%').height('100%').accessibilityLevel('no').onClick(() => this.dismissToolbarPopup())
-      Scroll() {
-        Column() {
-          if (popup.kind === 'home') {
-            this.menuItem($r('app.media.phone_omnibox_edit'), '修改主页', () => this.toolbarAction(popup, 'home'))
-          } else if (popup.kind === 'shortcut') {
-            Button({ type: ButtonType.Normal }) {
-              Text('修改快捷方式').fontSize(16).fontColor(this.colors.ink)
-            }.height(48).width('100%').borderRadius(0).backgroundColor(Color.Transparent)
-              .padding({ left: 16, right: 16 }).align(Alignment.Start).onClick(() => this.toolbarAction(popup, 'shortcut'))
-          } else {
-            this.menuItem($r('app.media.phone_close'), '关闭标签页', () => this.toolbarAction(popup, 'close'))
-            this.menuDivider()
-            this.menuItem($r('app.media.phone_menu_new_tab'), '打开新的标签页', () => this.toolbarAction(popup, 'new'))
-            this.menuItem($r('app.media.phone_menu_incognito'), '打开新的无痕式标签页', () => this.toolbarAction(popup, 'private'))
-            if (this.toolbarGroupLabel(popup)) {
-              this.menuItem($r('app.media.phone_menu_group'), this.toolbarGroupLabel(popup), () => this.toolbarAction(popup, 'group'))
-            }
-          }
-        }.width('100%').padding({ top: popup.kind === 'tabs' ? 4 : 8, bottom: popup.kind === 'tabs' ? 4 : 8 })
-      }.id('phoneToolbarPopupMenu').width(popup.width).scrollBar(BarState.Auto)
-        .constraintSize({ maxHeight: Math.max(0, this.windowHeight - popup.edge - (popup.bottom ? this.topInset : this.bottomInset) - 8) })
+      Column() {
+        if (popup.kind === 'extensions') {
+          this.extensionPanel(this.toolbarPopupRoom(popup))
+        } else {
+          Scroll() {
+            Column() {
+              if (popup.kind === 'home') {
+                this.menuItem($r('app.media.phone_omnibox_edit'), '修改主页', () => this.toolbarAction(popup, 'home'))
+              } else if (popup.kind === 'shortcut') {
+                Button({ type: ButtonType.Normal }) {
+                  Text('修改快捷方式').fontSize(16).fontColor(this.colors.ink)
+                }.height(48).width('100%').borderRadius(0).backgroundColor(Color.Transparent)
+                  .padding({ left: 16, right: 16 }).align(Alignment.Start).onClick(() => this.toolbarAction(popup, 'shortcut'))
+              } else {
+                this.menuItem($r('app.media.phone_close'), '关闭标签页', () => this.toolbarAction(popup, 'close'))
+                this.menuDivider()
+                this.menuItem($r('app.media.phone_menu_new_tab'), '打开新的标签页', () => this.toolbarAction(popup, 'new'))
+                this.menuItem($r('app.media.phone_menu_incognito'), '打开新的无痕式标签页', () => this.toolbarAction(popup, 'private'))
+                if (this.toolbarGroupLabel(popup)) {
+                  this.menuItem($r('app.media.phone_menu_group'), this.toolbarGroupLabel(popup), () => this.toolbarAction(popup, 'group'))
+                }
+              }
+            }.width('100%').padding({ top: popup.kind === 'tabs' ? 4 : 8, bottom: popup.kind === 'tabs' ? 4 : 8 })
+          }.scrollBar(BarState.Auto).constraintSize({ maxHeight: this.toolbarPopupRoom(popup) })
+        }
+      }.id('phoneToolbarPopupMenu').width(popup.width).hitTestBehavior(HitTestMode.Block)
         .margin({ left: popup.x, top: popup.bottom ? 0 : popup.edge, bottom: popup.bottom ? popup.edge : 0 })
         .backgroundColor(this.colors.menu).borderRadius(24).clip(true)
         .shadow({ radius: 6, color: '#30000000', offsetY: 2 }).transition(popupTransition(popup.pivot, popup.bottom ? '100%' : '0%'))
@@ -8763,19 +8788,36 @@ struct PhoneBrowser {
   private openExtensions(): void {
     this.menuOpen = false;
     if (this.privateMode || this.tabSheet || this.vaultRequest) { return; }
-    this.extensionSheet = true;
+    if (!this.largeScreen) { this.extensionSheet = true; return; }
+    const width = Math.min(this.windowWidth - 16, 360);
+    let anchor = this.windowWidth - 32;
+    const ui = this.getUIContext();
+    try {
+      const rect = ui.getComponentUtils().getRectangleById('phoneToolbarExtensions');
+      if (rect.size.width > 0) { anchor = ui.px2vp(rect.windowOffset.x + rect.size.width / 2); }
+    } catch (_) { /* A narrow toolbar has no button. Use the top right corner. */ }
+    const x = Math.max(8, Math.min(this.windowWidth - width - 8, anchor + 24 - width));
+    this.toolbarPopup = { kind: 'extensions', id: this.activeId, priv: false, x, edge: this.toolbarTop() + 56, width,
+      bottom: false, pivot: Math.max(0, Math.min(100, (anchor - x) * 100 / width)) + '%' };
+  }
+
+  private openWebStore(): void {
+    this.dismissToolbarPopup();
+    if (this.library === 'extensions') { this.library = ''; }
+    this.action('new', 'https://chromewebstore.google.com/');
   }
 
   @Builder
-  extensionPanel() {
-    PhoneExtensionPanel({ reply: this.extensionReply,
+  extensionPanel(maxHeight: number = 0) {
+    PhoneExtensionPanel({ reply: this.extensionReply, refreshKey: this.libraryChange,
+      maxHeight, bottomInset: maxHeight ? 0 : this.bottomInset, openStore: () => this.openWebStore(),
       send: (value: string) => this.send('phoneExtensions', value),
       run: (request: string, command: string) => {
-        this.extensionSheet = false;
+        this.dismissToolbarPopup();
         this.extensionRun = request;
         this.send('phoneExtensions', command);
       },
-      manage: () => { this.extensionSheet = false; this.openManager('chrome://extensions/'); } })
+      manage: () => { this.dismissToolbarPopup(); this.openManager('chrome://extensions/'); } })
   }
 
   private extraPage(): boolean {
@@ -10773,7 +10815,7 @@ struct PhoneBrowser {
           inTab: tabId >= 0, visible: this.pageVisible && !this.privateMode &&
             this.sceneInFront(scene, tabId) && !this.vaultRequest, bottomInset: tabId < 0 ? this.bottomInset : 0,
           send: (value: string) => this.send('phoneExtensions', value),
-          dismiss: () => this.exitSecondary() })
+          dismiss: () => this.exitSecondary(), openStore: () => this.openWebStore() })
       } else if (scene === '最近打开的标签页') {
         Column() {
           if (tabId < 0) {
@@ -11729,7 +11771,9 @@ struct PhoneBrowser {
         }
       })
       Column().width(0).height(0).accessibilityLevel('no').bindSheet($$this.extensionSheet, this.extensionPanel(), {
-        height: SheetSize.FIT_CONTENT, dragBar: true, showClose: false, backgroundColor: this.colors.ntp
+        // A short window opens the sheet at its full height.
+        detents: [Math.max(360, this.windowHeight * 0.6), SheetSize.LARGE], scrollSizeMode: ScrollSizeMode.CONTINUOUS,
+        dragBar: true, showClose: false, backgroundColor: this.colors.ntp
       })
       Column().width(0).height(0).accessibilityLevel('no').bindSheet($$this.translationPicker, this.translationOptions(), {
         height: SheetSize.LARGE, dragBar: true, showClose: false, backgroundColor: this.colors.module
