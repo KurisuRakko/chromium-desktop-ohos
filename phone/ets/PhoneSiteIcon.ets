@@ -79,7 +79,8 @@ export struct PhoneSiteIcon {
       } else if (nativeTabScene(this.url, false)) {
         Image(this.url === 'chrome://bookmarks/' ? $r('app.media.phone_menu_bookmarks') :
           this.url === 'chrome://downloads/' ? $r('app.media.phone_menu_downloads') :
-          this.url === 'chrome://history/' ? $r('app.media.phone_history') : $r('app.media.phone_menu_recent'))
+          this.url === 'chrome://history/' ? $r('app.media.phone_history') :
+            this.url === 'chrome://extensions/' ? $r('app.media.phone_menu_extensions') : $r('app.media.phone_menu_recent'))
           .width(this.diameter).height(this.diameter).objectFit(ImageFit.Contain).fillColor(this.colors.ink)
       } else if (this.image) {
         Image(this.image).width(this.history || this.strip ? 16 : this.tile ? 24 : this.diameter * 0.75).height(this.history || this.strip ? 16 : this.tile ? 24 : this.diameter * 0.75).objectFit(ImageFit.Contain)
