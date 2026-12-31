@@ -11145,12 +11145,12 @@
 +    return false;
 +  }
    DCHECK_CURRENTLY_ON(BrowserThread::UI);
-
+ 
    // Check if cookies are allowed.
 @@ -4176,6 +4186,18 @@
    return {preferred_color_scheme, preferred_root_scrollbar_color_scheme};
  }
-
+ 
 +bool PhoneDarkWebContent(content::WebContents* contents,
 +                         const blink::web_pref::WebPreferences& prefs) {
 +  if (!contents || prefs.preferred_color_scheme != blink::mojom::PreferredColorScheme::kDark)
@@ -11166,7 +11166,20 @@
  std::optional<SkColor> GetRootScrollbarThemeColor(WebContents* web_contents) {
    bool root_scrollbar_follows_browser_theme = false;
  #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-@@ -4506,6 +4528,9 @@
+@@ -4448,8 +4470,10 @@
+     return true;
+   }
+ 
+-  // Allow if an extension ran a content script in this process.
+-  if (!extensions::ScriptInjectionTracker::
++  // Allow if an extension ran a content script in this process. A process that
++  // hosts every site would lift the popup blocker for all of them.
++  if (!content::RenderProcessHost::run_renderer_in_process() &&
++      !extensions::ScriptInjectionTracker::
+            GetExtensionsThatRanContentScriptsInProcess(*process)
+                .empty()) {
+     base::UmaHistogramEnumeration("Security.PopupBypassAllowedType",
+@@ -4506,6 +4530,9 @@
      bool user_gesture,
      bool opener_suppressed,
      bool* no_javascript_access) {
@@ -11175,8 +11188,8 @@
 +  }
    DCHECK_CURRENTLY_ON(BrowserThread::UI);
    DCHECK(opener);
-
-@@ -4784,6 +4809,11 @@
+ 
+@@ -4784,6 +4811,11 @@
        prefs->GetBoolean(prefs::kWebKitAllowRunningInsecureContent);
    web_prefs->highlight_ads =
        prefs->GetBoolean(prefs::kSubresourceFilterHighlightAds);
@@ -11188,7 +11201,7 @@
  #if BUILDFLAG(IS_ANDROID)
    web_prefs->font_scale_factor = static_cast<float>(
        prefs->GetDouble(browser_ui::prefs::kWebKitFontScaleFactor));
-@@ -5012,6 +5042,10 @@
+@@ -5012,6 +5044,10 @@
             web_prefs->preferred_root_scrollbar_color_scheme) =
        GetPreferredColorScheme(
            *web_prefs, main_frame_site.GetSecurityPrincipal(), web_contents);
@@ -11196,10 +11209,10 @@
 +    const bool dark = PhoneDarkWebContent(web_contents, *web_prefs);
 +    web_prefs->force_dark_mode_enabled = dark;
 +  }
-
+ 
    web_prefs->root_scrollbar_theme_color =
        GetRootScrollbarThemeColor(web_contents);
-@@ -5152,6 +5186,11 @@
+@@ -5152,6 +5188,11 @@
             web_prefs->preferred_root_scrollbar_color_scheme) =
        GetPreferredColorScheme(
            *web_prefs, main_frame_site.GetSecurityPrincipal(), web_contents);
@@ -11211,19 +11224,19 @@
    prefs_changed |=
        web_prefs->preferred_color_scheme != old_preferred_color_scheme ||
        web_prefs->preferred_root_scrollbar_color_scheme !=
-@@ -5782,11 +5821,13 @@
+@@ -5782,11 +5823,13 @@
  void ChromeContentBrowserClient::CreateThrottlesForNavigation(
      content::NavigationThrottleRegistry& registry) {
    CreateAndAddChromeThrottlesForNavigation(registry);
 +  chrome::phone_webui::AddNavigationThrottle(registry);
  }
-
+ 
  void ChromeContentBrowserClient::CreateThrottlesForCommitWithoutUrlLoader(
      content::NavigationThrottleRegistry& registry) {
    CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(registry);
 +  chrome::phone_webui::AddNavigationThrottle(registry);
  }
-
+ 
  std::vector<std::unique_ptr<content::CommitDeferringCondition>>
 --- a/chrome/browser/download/download_prefs.cc
 +++ b/chrome/browser/download/download_prefs.cc
@@ -18749,3 +18762,133 @@
    // If the dialog has to be parented to WebContents, force activate the
    // contents. See crbug.com/40059470.
    content::WebContents* web_contents = show_params->GetParentWebContents();
+--- a/extensions/browser/process_map.cc
++++ b/extensions/browser/process_map.cc
+@@ -87,15 +87,25 @@
+ 
+ bool ProcessMap::Insert(const ExtensionId& extension_id,
+                         content::ChildProcessId process_id) {
+-  return items_.emplace(process_id, extension_id).second;
++  const bool inserted = items_.emplace(process_id, extension_id).second;
++  if (IsSharedProcess(process_id)) {
++    return shared_process_items_.insert(extension_id).second;
++  }
++  return inserted;
+ }
+ 
+ int ProcessMap::Remove(content::ChildProcessId process_id) {
++  if (IsSharedProcess(process_id)) {
++    shared_process_items_.clear();
++  }
+   return items_.erase(process_id);
+ }
+ 
+ bool ProcessMap::Contains(const ExtensionId& extension_id_in,
+                           content::ChildProcessId process_id) const {
++  if (IsSharedProcess(process_id)) {
++    return shared_process_items_.contains(extension_id_in);
++  }
+   auto* extension_id = base::FindOrNull(items_, process_id);
+   return extension_id && *extension_id == extension_id_in;
+ }
+@@ -104,7 +114,15 @@
+   return items_.contains(process_id);
+ }
+ 
++bool ProcessMap::IsSharedProcess(content::ChildProcessId process_id) const {
++  return content::RenderProcessHost::run_renderer_in_process() &&
++         items_.contains(process_id);
++}
++
+ bool ProcessMap::ExtensionHasProcess(const ExtensionId& extension_id) const {
++  if (shared_process_items_.contains(extension_id)) {
++    return true;
++  }
+   return std::ranges::find_if(items_, [extension_id](const auto& entry) {
+            return entry.second == extension_id;
+          }) != items_.end();
+@@ -112,6 +130,9 @@
+ 
+ const Extension* ProcessMap::GetEnabledExtensionByProcessID(
+     content::ChildProcessId process_id) const {
++  if (IsSharedProcess(process_id)) {
++    return nullptr;  // Web pages run here too, so it belongs to no extension.
++  }
+   auto* extension_id = base::FindOrNull(items_, process_id);
+   return extension_id ? ExtensionRegistry::Get(browser_context_)
+                             ->enabled_extensions()
+@@ -121,6 +142,9 @@
+ 
+ std::optional<ExtensionId> ProcessMap::GetExtensionIdForProcess(
+     content::ChildProcessId process_id) const {
++  if (IsSharedProcess(process_id)) {
++    return std::nullopt;
++  }
+   return base::OptionalFromPtr(base::FindOrNull(items_, process_id));
+ }
+ 
+@@ -176,7 +200,11 @@
+     case mojom::ContextType::kWebPage:
+       // Any context not associated with an extension, not running in an
+       // extension process, and without webui bindings can be considered a
+-      // web page process.
++      // web page process. The shared process hosts all of them, so only
++      // the missing extension tells a web page apart there.
++      if (content::RenderProcessHost::run_renderer_in_process()) {
++        return !extension;
++      }
+       return !extension && !Contains(process_id) &&
+              !ProcessHasWebUIBindings(process_id);
+     case mojom::ContextType::kWebUi:
+@@ -193,10 +221,24 @@
+   // WARNING: This logic must match ScriptContextSet::ClassifyJavaScriptContext,
+   // as much as possible.
+ 
++  // The process says nothing about the context when everything shares it.
++  if (url && content::RenderProcessHost::run_renderer_in_process()) {
++    if (!extension && !url->SchemeIs(content::kChromeUIScheme)) {
++      return url->SchemeIs(content::kChromeUIUntrustedScheme)
++                 ? mojom::ContextType::kUntrustedWebUi
++                 : mojom::ContextType::kWebPage;
++    }
++    if (extension && !extension->is_hosted_app() &&
++        url->SchemeIsHTTPOrHTTPS()) {
++      return mojom::ContextType::kContentScript;
++    }
++  }
++
+   // TODO(crbug.com/40676105): Move this into the !extension if statement below
+   // or document why we want to return WEBUI_CONTEXT for content scripts in
+   // WebUIs.
+-  if (ProcessHasWebUIBindings(process_id)) {
++  if (ProcessHasWebUIBindings(process_id) &&
++      !(extension && IsSharedProcess(process_id))) {
+     return mojom::ContextType::kWebUi;
+   }
+ 
+--- a/extensions/browser/process_map.h
++++ b/extensions/browser/process_map.h
+@@ -10,6 +10,7 @@
+ #include <optional>
+ 
+ #include "base/containers/flat_map.h"
++#include "base/containers/flat_set.h"
+ #include "base/memory/raw_ptr.h"
+ #include "components/keyed_service/core/keyed_service.h"
+ #include "content/public/browser/site_instance.h"
+@@ -210,8 +211,15 @@
+       const GURL* url) const;
+ 
+  private:
++  // Whether `process_id` is the browser process itself, which hosts every
++  // extension and every web page when renderers cannot be separate processes.
++  bool IsSharedProcess(content::ChildProcessId process_id) const;
++
+   base::flat_map<content::ChildProcessId, ExtensionId> items_;
+ 
++  // All extensions hosted by the shared process. `items_` keeps only one.
++  base::flat_set<ExtensionId> shared_process_items_;
++
+   raw_ptr<content::BrowserContext> browser_context_;
+ };
+ 
