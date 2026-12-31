@@ -11,6 +11,10 @@
 
 namespace chrome::phone_extensions {
 
+constexpr bool IsWebStore(std::string_view scheme, std::string_view host) {
+  return scheme == "https" && host == "chromewebstore.google.com";
+}
+
 constexpr bool IsSafeComponent(std::string_view name) {
   if (name.empty() || name == "." || name == "..") {
     return false;

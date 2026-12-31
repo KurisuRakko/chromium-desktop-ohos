@@ -152,6 +152,16 @@ test('desktop view respects host precedence, domain boundaries and window width'
   assert.equal(model.desktopForHost(undefined,'other.test',1280),false);
 });
 
+test('desktop view follows the screen form unless a site or the default overrides it', () => {
+  const pref = {key:'desktop',enabled:false,screens:8 | 4,patterns:[{host:'example.test',domain:true,enabled:false}]};
+  assert.deepEqual([0,1,2].map(form => model.desktopForHost(pref,'other.test',390,form)),[false,false,true]);
+  assert.equal(model.desktopForHost(pref,'a.example.test',1100,2),false);
+  assert.equal(model.desktopForHost({...pref,screens:4},'other.test',1100,2),false);
+  assert.equal(model.desktopForHost({...pref,enabled:true},'other.test',390,0),true);
+  assert.equal(model.siteSummary(pref),'按屏幕形态选择');
+  assert.equal(model.siteSummary({...pref,enabled:true}),'请求获取桌面版视图');
+});
+
 test('site rows reflect zoom, selected layout and precise permission rather than Boolean only', () => {
   assert.equal(model.siteUsage({host:'a',cookies:0,bytes:0,rules:[],zoom:130}), '缩放 130%');
   assert.equal(model.ruleValueLabel({category:'desktop',allowed:false}), '移动版视图');

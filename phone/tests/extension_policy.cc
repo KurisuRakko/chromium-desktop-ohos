@@ -8,6 +8,17 @@ using chrome::phone_extensions::IsDirectChild;
 using chrome::phone_extensions::IsDocumentDirectory;
 using chrome::phone_extensions::IsExtensionId;
 using chrome::phone_extensions::IsManageable;
+using chrome::phone_extensions::IsWebStore;
+
+static_assert(IsWebStore("https", "chromewebstore.google.com"));
+static_assert(!IsWebStore("http", "chromewebstore.google.com"));
+static_assert(!IsWebStore("https", "sub.chromewebstore.google.com"));
+static_assert(!IsWebStore("https", "evil-chromewebstore.google.com"));
+static_assert(!IsWebStore("https", "chromewebstore.google.com."));
+static_assert(!IsWebStore("https", "chrome.google.com"));
+constexpr std::string_view authority = "chromewebstore.google.com:8443";
+static_assert(!IsWebStore("https", authority));
+static_assert(IsWebStore("https", authority.substr(0, authority.find(':'))));
 
 static_assert(IsDocumentDirectory("/storage/Users/currentUser/我的扩展"));
 static_assert(IsDocumentDirectory("/storage/Users/100/Download/test"));

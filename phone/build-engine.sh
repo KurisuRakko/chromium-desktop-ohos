@@ -33,6 +33,7 @@ unshare -Urnm bash -euc '
   cp "$phone/native/phone_extensions."{cc,h} chrome/browser/ui/ohos/
   cp "$phone/native/phone_extension_actions."{cc,h} chrome/browser/ui/ohos/
   cp "$phone/native/phone_extension_install."{cc,h} chrome/browser/ui/ohos/
+  cp "$phone/native/phone_extension_prompt."{cc,h} chrome/browser/ui/ohos/
   cp "$phone/native/phone_extension_policy.h" chrome/browser/ui/ohos/
   cp "$phone/native/phone_site_policy.h" chrome/browser/
   cp "$phone/native/phone_webui_policy.h" chrome/browser/

@@ -1,7 +1,7 @@
 import { PhoneColors } from './PhoneThemeColors';
 import { PhonePageScroll } from './PhoneMotion';
 import { PreferenceGroup, PreferenceHeading, PhoneActionButton, PhoneInlineSearch, PreferenceRadio, PreferenceRow, PreferenceSwitch } from './PhonePreference';
-import { accessGroupKey, accessGroups, SiteAccessGroup, SiteRule, SiteSetting, SiteZoom, promptNames, ruleValueLabel, siteChoice, siteDescriptions, siteLabels, siteExceptionSummary, hasSystemPermissions } from './PhoneSecurityModel';
+import { accessGroupKey, accessGroups, desktopByScreen, desktopOnScreen, screenNames, SiteAccessGroup, SiteRule, SiteSetting, SiteZoom, promptNames, ruleValueLabel, siteChoice, siteDescriptions, siteLabels, siteExceptionSummary, hasSystemPermissions } from './PhoneSecurityModel';
 
 @Builder
 function description(color: ResourceColor, label: string) {
@@ -177,7 +177,30 @@ export struct PhoneSiteCategory {
     }
   }
 
+  // Keep the choices for each screen while another option is selected.
+  private setScreens(byScreen: boolean, flip: number = 0): void {
+    if (!this.item.editable) { return; }
+    const choices = ((this.item.screens ?? 0) & 7) ^ flip;
+    this.change(JSON.stringify({rulesFor:'desktop',desktop:false,screens:choices | (byScreen ? 8 : 0)}));
+  }
+
+  @Builder
+  screens() {
+    PreferenceRadio({ group:'site-desktop', value:'screens', isSelected:desktopByScreen(this.item),
+      available:this.item.editable, choose:() => this.setScreens(true), label:'按屏幕形态选择' })
+    if (desktopByScreen(this.item)) {
+      PreferenceGroup() {
+        ForEach(screenNames, (name:string,form:number) => {
+          PreferenceSwitch({ label:name + '时使用桌面版视图', isOn:desktopOnScreen(this.item,form),
+            available:this.item.editable, change:() => this.setScreens(true,1 << form) })
+        }, (name:string) => name)
+      }
+      description(this.colors.subtle, '屏幕形态改变后，网页在重新加载时应用相应视图。单独设置过的网站不受影响。')
+    }
+  }
+
   private chooseDefault(on: boolean): void {
+    if (this.item.key === 'desktop' && !on) { this.setScreens(false); return; }
     if (!this.item.editable || this.item.enabled === on) { return; }
     if (this.item.key === 'siteData' && !on) {
       this.getUIContext().showAlertDialog({
@@ -209,9 +232,11 @@ export struct PhoneSiteCategory {
         description(this.colors.subtle, siteDescriptions.get(this.item.key)?.detail || '')
       }
       ForEach([true,false], (on:boolean) => {
-        PreferenceRadio({ group:'site-' + this.item.key, value:String(on), isSelected:this.item.enabled === on,
+        PreferenceRadio({ group:'site-' + this.item.key, value:String(on),
+          isSelected:this.item.enabled === on && !(this.item.key === 'desktop' && desktopByScreen(this.item)),
           available:this.item.editable, choose:() => this.chooseDefault(on), label:siteChoice(this.item.key,on) })
       }, (on:boolean) => String(on))
+      if (this.item.key === 'desktop') { this.screens() }
     }
     if (!this.item.editable) { description(this.colors.subtle, '此设置由管理员管理') }
     if (this.item.enabled && this.item.prompt !== undefined) {

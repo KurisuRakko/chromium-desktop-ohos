@@ -4,6 +4,13 @@ export function tabletDisplay(widthPx: number, heightPx: number, density: number
   return density > 0 && Math.round(Math.min(widthPx, heightPx) / density) >= 600;
 }
 
+// 0 is a single screen, 1 a double and 2 a triple one. Foldables expose the
+// joined panels as one display, so its size also covers tablets.
+export function screenForm(widthPx: number, heightPx: number, density: number): number {
+  if (!tabletDisplay(widthPx, heightPx, density)) { return 0; }
+  return Math.round(Math.max(widthPx, heightPx) / density) < 900 ? 1 : 2;
+}
+
 // HeightTransitionHandler and the sw600dp toolbar resources in Chromium 158.
 export const STRIP_HEIGHT: number = 40;
 export function showStrip(tablet: boolean, width: number): boolean {

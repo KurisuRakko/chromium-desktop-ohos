@@ -405,3 +405,15 @@ test('selection placement respects the toolbar, handles, font scaling and visibl
   assert.deepEqual(layout.selectionMenuPlacement(2, 70, 0, 114, 40),
     {below:true, edge:70, center:94});
 });
+
+test('screen form follows the panels in use, not orientation', () => {
+  const form = (w, h, density) => layout.screenForm(w, h, density);
+  assert.equal(form(1260, 2720, 3.25), 0);
+  assert.equal(form(2720, 1260, 3.25), 0);
+  assert.equal(form(2416, 2210, 3.125), 1);
+  assert.equal(form(1008, 2232, 2.75), 0);
+  assert.equal(form(2048, 2232, 2.75), 1);
+  assert.equal(form(3184, 2232, 2.75), 2);
+  assert.equal(form(2232, 3184, 2.75), 2);
+  assert.equal(form(0, 0, 0), 0);
+});

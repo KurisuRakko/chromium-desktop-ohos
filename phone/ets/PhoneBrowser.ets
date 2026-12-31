@@ -27,7 +27,7 @@ import { SETTINGS_HEADER_WIDTH, STRIP_HEIGHT, WIDE_CONTENT_WIDTH, homeHeaderAlph
   HomeTileLayout, homeTileLayout, internalAddressLabel, nativeAddress, nativePageInset, nativeTabScene, omniboxPage, settingsAddressPage,
   SELECTION_MENU_GAP, SelectionMenuPlacement, selectionMenuPlacement, showStrip, splitSettings, sameTabBounds,
   TabBounds, tabColumns, tabletDisplay, TabPageBounds, tabPageBounds, tabTargetVisible,
-  TabletToolbar, tabletToolbar, tabletLocation, twoColumnFeed } from './PhoneLayout';
+  screenForm, TabletToolbar, tabletToolbar, tabletLocation, twoColumnFeed } from './PhoneLayout';
 import { CLIPBOARD_BLOCKED_EVENT, requestClipboardRead, ClipboardSuggestion } from 'web_engine/src/main/ets/utils/PhoneClipboard';
 import lazy { PhoneOmnibox, SearchSuggestion, FrequentSite } from './PhoneOmnibox';
 import { PhoneGridThumbnail, PhoneInactiveSettings, PhoneInactiveTabs } from './PhoneInactiveTabs';
@@ -764,6 +764,7 @@ struct PhoneBrowser {
   @State topInset: number = 0;
   @State bottomInset: number = 0;
   @State largeScreen: boolean = false;
+  private screenForm: number = 0;
   @State landscape: boolean = false;
   @State windowWidth: number = 0;
   @State windowHeight: number = 0;
@@ -1848,6 +1849,7 @@ struct PhoneBrowser {
         const oldTheme = AppStorage.get<string>('phoneUiTheme');
         this.send('themeInitColorScheme', oldTheme === '深色' ? 'dark' : oldTheme === '浅色' ? 'light' : '');
         this.send('engines'); this.send('account'); this.send('siteSettings');
+        this.send('phoneScreen', String(this.screenForm));
       }
       if (this.previews.size || this.homePreviews.length || this.dismissedTranslations.size) {
         const liveUrls = new Map<number, string>();
@@ -2521,6 +2523,12 @@ struct PhoneBrowser {
   private onDisplayChanged = (_id: number): void => { this.readInsets(); };
   private onWindowSized = (_size: window.Size): void => { this.readInsets(); };
 
+  private setScreenForm(form: number): void {
+    if (this.screenForm === form) { return; }
+    this.screenForm = form;
+    this.send('phoneScreen', form.toString());
+  }
+
   private readLayout(win: window.Window): void {
     const ui = this.getUIContext();
     const props = win.getWindowProperties();
@@ -2535,6 +2543,7 @@ struct PhoneBrowser {
         display.getDisplayByIdSync(props.displayId);
       if (screen.width > 0 && screen.height > 0 && screen.densityPixels > 0) {
         tablet = tabletDisplay(screen.width, screen.height, screen.densityPixels);
+        this.setScreenForm(screenForm(screen.width, screen.height, screen.densityPixels));
       }
     } catch (_) {
       // A display can disappear between the window event and the display query.
@@ -5667,7 +5676,7 @@ struct PhoneBrowser {
       try {
         const host = new url.URL(address).hostname.toLowerCase();
         return this.privateDesktopHosts.get(host) ??
-          desktopForHost(this.siteSettings.find((item:SiteSetting) => item.key === 'desktop'),host,this.windowWidth);
+          desktopForHost(this.siteSettings.find((item:SiteSetting) => item.key === 'desktop'),host,this.windowWidth,this.screenForm);
       } catch (_) { return false; }
     };
     page.group = group;

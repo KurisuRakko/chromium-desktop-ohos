@@ -104,7 +104,7 @@
  }
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -2181,11 +2181,34 @@
+@@ -2181,11 +2181,36 @@
      sources += [
        "ui/ohos/browser_exit_monitor_ohos.cc",
        "ui/ohos/execute_command_singleton.cc",
@@ -115,6 +115,8 @@
 +      "ui/ohos/phone_extension_install.cc",
 +      "ui/ohos/phone_extension_install.h",
 +      "ui/ohos/phone_extension_policy.h",
++      "ui/ohos/phone_extension_prompt.cc",
++      "ui/ohos/phone_extension_prompt.h",
 +      "ui/ohos/phone_extensions.cc",
 +      "ui/ohos/phone_extensions.h",
 +      "ui/ohos/phone_passwords.cc",
@@ -411,10 +413,10 @@
    }
 --- a/chrome/browser/ui/ohos/execute_command_singleton.cc
 +++ b/chrome/browser/ui/ohos/execute_command_singleton.cc
-@@ -2,17 +2,288 @@
+@@ -2,17 +2,291 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
-
+ 
 +#include <cmath>
 +#include <map>
 +#include "chrome/browser/sync/send_tab_to_self_sync_service_factory.h"
@@ -433,7 +435,7 @@
 +#include <set>
 +#include "device/fido/cable/phone_cable.h"
  #include "chrome/browser/ui/ohos/execute_command_singleton.h"
-
+ 
 +#include "base/auto_reset.h"
  #include "base/command_line.h"
 +#include "base/version_info/version_info.h"
@@ -448,6 +450,9 @@
 +#include "content/public/browser/site_instance.h"
 +#include "chrome/browser/ui/ohos/phone_vault.h"
 +#include "chrome/browser/ui/ohos/phone_extensions.h"
++#if BUILDFLAG(IS_OHOS)
++#include "extensions/browser/extension_util.h"
++#endif
 +#include "base/json/json_writer.h"
 +#include "base/json/json_reader.h"
 +#include "base/i18n/case_conversion.h"
@@ -700,7 +705,7 @@
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/browser_command_controller.h"
  #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
-@@ -31,10 +302,30 @@
+@@ -32,10 +306,30 @@
  #include "ohos/adapter/file_manager/file_manager_adapter.h"
  #include "ui/aura/window.h"
  #include "ui/aura/window_tree_host.h"
@@ -708,7 +713,7 @@
 +#include "ui/base/ime/ohos/input_method_ohos.h"
  #include "ui/base/window_open_disposition.h"
  #include "url/gurl.h"
-
+ 
 +namespace ohos::adapter {
 +ADAPTER_EXPORT_API void PublishPhoneBrowserState(int widget, std::string state);
 +ADAPTER_EXPORT_API bool TakePhoneRestoreRequest(int widget);
@@ -728,15 +733,13 @@
 +  return view ? view->GetProperty(kPhoneBottomToolbarInset) : 0;
 +}
 +
-
+ 
  using namespace ohos::adapter;
-
-@@ -77,6 +368,6882 @@
-   StartupBrowserCreator::ProcessCommandLineAlreadyRunning(
-       command_line, current_directory, startup_profile_path_info);
+ 
+@@ -80,6 +374,6924 @@
  }
-+}
-+
+ }
+ 
 +namespace {
 +void PublishLibraryRows(int widget, int request, base::ListValue rows,
 +                        std::string next = {}) {
@@ -926,10 +929,24 @@
 +      .Set("parentTitle", base::UTF16ToUTF8(node->parent()->GetTitle()));
 +}
 +
++#if BUILDFLAG(IS_OHOS)
++bool HidePhoneDownload(download::DownloadItem* item) {
++  // OnDownloadCreated can precede target selection and CRX classification.
++  return base::CommandLine::ForCurrentProcess()->HasSwitch("ohos-phone-ui") &&
++         (extensions::util::IsExtensionDownload(*item) ||
++          (item->GetState() == download::DownloadItem::IN_PROGRESS &&
++           item->GetTargetFilePath().empty()));
++}
++#endif
++
 +// The manager also updates COMPLETE items when it checks files on disk.
 +// Only announce a transition from an observed transfer, never a history row.
 +void PhoneDownloadFinished(int widget, download::DownloadItem* item) {
 +  static constexpr char notified = 0;
++#if BUILDFLAG(IS_OHOS)
++  if (HidePhoneDownload(item))
++    return;
++#endif
 +  if (!widget || item->GetUserData(&notified) || item->IsDangerous() ||
 +      item->IsInsecure() || item->GetFileExternallyRemoved() ||
 +      item->GetState() != download::DownloadItem::COMPLETE)
@@ -1031,6 +1048,9 @@
 +  void Track(download::DownloadItem* item) {
 +    const auto& id = item->GetGuid();
 +    if (item->GetState() != download::DownloadItem::IN_PROGRESS ||
++#if BUILDFLAG(IS_OHOS)
++        HidePhoneDownload(item) ||
++#endif
 +        item->IsTemporary() || item->IsTransient() || item->IsPaused() ||
 +        item->IsDangerous() || item->IsInsecure()) {
 +      if (active_.erase(id)) {
@@ -1184,6 +1204,10 @@
 +    });
 +    std::set<base::FilePath> current_targets;
 +    for (const auto& item : items) {
++#if BUILDFLAG(IS_OHOS)
++      if (HidePhoneDownload(item))
++        continue;
++#endif
 +      if (item->IsTransient() || item->IsTemporary() ||
 +          item->GetState() == download::DownloadItem::CANCELLED)
 +        continue;
@@ -1652,7 +1676,13 @@
 +        if (auto narrow = changes->FindBool("narrow"))
 +          prefs->SetBoolean(phone_sites::kNarrowWindow, *narrow);
 +      }
++      if (selected && editable &&
++          prefs->IsUserModifiablePreference(phone_sites::kDesktopScreens)) {
++        if (auto screens = changes->FindInt("screens"); screens && *screens >= 0 && *screens < 16)
++          prefs->SetInteger(phone_sites::kDesktopScreens, *screens);
++      }
 +      row.Set("narrow", prefs->GetBoolean(phone_sites::kNarrowWindow));
++      row.Set("screens", prefs->GetInteger(phone_sites::kDesktopScreens));
 +      row.Set("windowEditable", window_editable);
 +      // ArkWeb has no HostContentSettingsMap. Share only this category's
 +      // read-only patterns with private tabs; private actions never write here.
@@ -6076,6 +6106,13 @@
 +    }
 +    return;
 +  }
++  if (action == "phoneScreen") {
++    // Kept for tabs restored before ArkUI has measured the display.
++    int form;
++    if (base::StringToInt(value, &form) && form >= 0 && form <= phone_sites::kTripleScreen)
++      browser->GetProfile()->GetPrefs()->SetInteger(phone_sites::kScreenForm, form);
++    return;
++  }
 +  if (action == "phoneExtensions") {
 +    phone_extensions::Handle(browser, value, base::BindOnce(
 +        [](base::WeakPtr<BrowserWindowInterface> window, int widget, base::DictValue reply) {
@@ -7505,6 +7542,14 @@
 +    SendPhoneMessage(PhoneWidget(browser), base::DictValue().Set("pageSave", status));
 +}
 +
++#if BUILDFLAG(IS_OHOS)
++void NotifyPhoneExtensionNotice(BrowserWindowInterface* browser,
++                                const std::u16string& text) {
++  if (browser && !browser->IsDeleteScheduled())
++    SendPhoneMessage(PhoneWidget(browser), base::DictValue().Set("extensionNotice", text));
++}
++#endif
++
 +void NotifyPhoneDownloadComplete(BrowserWindowInterface* browser, download::DownloadItem* item) {
 +  PhoneDownloadFinished(PhoneWidget(browser), item);
 +}
@@ -7611,11 +7656,13 @@
 +  state.Set("forward", active->GetController().CanGoForward());
 +  if (auto json = base::WriteJson(state))
 +    ohos::adapter::PublishPhoneBrowserState(widget, std::move(*json));
- }
-
++}
++
  // static
-@@ -127,12 +7294,69 @@
-
+ ExecuteCommandSingleton* ExecuteCommandSingleton::GetInstance() {
+   static base::NoDestructor<ExecuteCommandSingleton> factory;
+@@ -128,12 +7340,69 @@
+ 
  void ExecuteCommandSingleton::OnExecute(CommandParameter& param,
                                          std::shared_ptr<CommandResult> result) {
 -  LOG(INFO) << "[ohoswindow] in ExecuteCommandSingleton OnExecute, "
@@ -7677,7 +7724,7 @@
 +              action != "phoneCable" && action != "phoneCableAdvert" &&
 +              action != "phonePasskeySettings" && action != "privatePasswords" && action != "library" &&
 +              action != "find" && action != "findPrevious" &&
-+              action != "phoneExtensions")
++              action != "phoneExtensions" && action != "phoneScreen")
 +            PublishPhoneTabs(item);
 +          return false;
 +        });
@@ -8533,13 +8580,14 @@
      if (navigation_handle->IsInPrimaryMainFrame()) {
 --- /dev/null
 +++ b/chrome/browser/ui/ohos/phone_browser.h
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,34 @@
 +#ifndef CHROME_BROWSER_UI_OHOS_PHONE_BROWSER_H_
 +#define CHROME_BROWSER_UI_OHOS_PHONE_BROWSER_H_
 +
 +#include <string>
 +#include "base/functional/callback.h"
 +#include "base/values.h"
++#include "build/build_config.h"
 +
 +class BrowserWindowInterface;
 +class GURL;
@@ -8559,6 +8607,10 @@
 +bool PublishPhoneTranslation(content::WebContents* contents, const char* phase,
 +                             const std::string& source, const std::string& target);
 +void NotifyPhonePageSave(BrowserWindowInterface* browser, const char* status);
++#if BUILDFLAG(IS_OHOS)
++void NotifyPhoneExtensionNotice(BrowserWindowInterface* browser,
++                                const std::u16string& text);
++#endif
 +void NotifyPhoneDownloadComplete(BrowserWindowInterface* browser, download::DownloadItem* item);
 +void PublishPhoneTabs(BrowserWindowInterface* browser);
 +}
@@ -9739,17 +9791,17 @@
      OpenDownloadUsingPlatformHandler(download);
 --- a/chrome/browser/download/bubble/download_bubble_ui_controller.cc
 +++ b/chrome/browser/download/bubble/download_bubble_ui_controller.cc
-@@ -3,6 +3,9 @@
- // found in the LICENSE file.
-
+@@ -4,6 +4,9 @@
+ 
  #include "chrome/browser/download/bubble/download_bubble_ui_controller.h"
-+
+ 
 +#include "base/command_line.h"
 +#include "chrome/browser/ui/ohos/phone_browser.h"
-
++
  #include "base/files/file_path.h"
  #include "base/functional/bind.h"
-@@ -156,8 +159,18 @@
+ #include "base/metrics/histogram_functions.h"
+@@ -156,8 +159,23 @@
    if (model.ShouldNotifyUI()) {
      model.SetActionedOn(false);
    }
@@ -9757,6 +9809,11 @@
 -                                 model.ShouldShowDownloadStartedAnimation());
 +  bool animate = may_show_animation && model.ShouldShowDownloadStartedAnimation();
 +  if (base::CommandLine::ForCurrentProcess()->HasSwitch("ohos-phone-ui")) {
++#if BUILDFLAG(IS_OHOS)
++    if (model.IsExtensionDownload()) {
++      animate = false;
++    }
++#endif
 +    // The phone toolbar is rendered by ArkUI. The Views download button
 +    // has no on-screen bounds, so a fly-to-button animation gets clipped.
 +    if (animate && model.ShouldNotifyUI() && !item->IsDangerous() &&
@@ -9768,13 +9825,12 @@
 +  }
 +  display_controller_->OnNewItem(animate);
  }
-
+ 
  void DownloadBubbleUIController::OnOfflineItemRemoved(const ContentId& id) {
-@@ -205,6 +218,15 @@
-                   !IsItemInProgress(item));
+@@ -206,6 +224,15 @@
    if (model.IsDangerous()) {
      RecordDangerousDownloadShownToUser(item);
-+  }
+   }
 +  if (may_show_details &&
 +      base::CommandLine::ForCurrentProcess()->HasSwitch("ohos-phone-ui") &&
 +      (item->GetState() == download::DownloadItem::CANCELLED ||
@@ -9783,9 +9839,10 @@
 +    // Android removes cancelled items silently. ArkUI handles completed files.
 +    // Keep the controller update below so the progress indicator is cleared.
 +    may_show_details = false;
-   }
++  }
    display_controller_->OnUpdatedItem(is_done, may_show_details);
  }
+ 
 --- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
 +++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
 @@ -70,6 +70,12 @@
@@ -11257,12 +11314,16 @@
    PrefService* prefs = profile_->GetPrefs();
    if (prefs) {
  #if !BUILDFLAG(IS_ANDROID)
-@@ -396,6 +399,8 @@
+@@ -396,6 +399,12 @@
        !base::FeatureList::IsEnabled(features::kNoReferrers));
    registry->RegisterBooleanPref(prefs::kEnableEncryptedMedia, true);
    registry->RegisterBooleanPref(prefs::kScrollToTextFragmentEnabled, true);
 +  registry->RegisterBooleanPref(prefs::kPhoneForceEnableZoom, false);
 +  registry->RegisterBooleanPref(phone_sites::kNarrowWindow, false);
++  registry->RegisterIntegerPref(
++      phone_sites::kDesktopScreens,
++      phone_sites::kByScreen | (1 << phone_sites::kTripleScreen));
++  registry->RegisterIntegerPref(phone_sites::kScreenForm, 0);
  #if BUILDFLAG(IS_ANDROID)
    registry->RegisterDoublePref(browser_ui::prefs::kWebKitFontScaleFactor, 1.0);
    registry->RegisterIntegerPref(prefs::kAccessibilityTextSizeContrastFactor, 0);
@@ -17698,11 +17759,37 @@
  #include "base/functional/bind.h"
  #include "base/memory/raw_ptr.h"
  #include "base/task/single_thread_task_runner.h"
-@@ -175,11 +176,56 @@
+@@ -30,6 +31,12 @@
+ #include "ui/views/widget/widget.h"
+ #include "ui/views/window/dialog_client_view.h"
+ 
++#if BUILDFLAG(IS_OHOS)
++#include <algorithm>
++
++#include "ui/gfx/geometry/insets.h"
++#endif
++
+ #if defined(USE_AURA)
+ #include "ui/aura/window.h"
+ #include "ui/wm/core/window_animations.h"
+@@ -175,11 +182,76 @@
    }
  }
  
 +#if BUILDFLAG(IS_OHOS)
++namespace {
++
++constexpr int kWideAnchor = 600;
++
++gfx::Rect PhonePopupArea(gfx::Rect visible) {
++  if (visible.width() >= kWideAnchor) {
++    visible.Inset(gfx::Insets::VH(std::min(8, (visible.height() - 1) / 2), 8));
++  }
++  return visible;
++}
++
++}  // namespace
++
 +bool ExtensionPopup::IsPhonePopup() const {
 +  return arrow() == views::BubbleBorder::FLOAT &&
 +         base::CommandLine::ForCurrentProcess()->HasSwitch("ohos-phone-ui");
@@ -17716,6 +17803,13 @@
 +  }
 +  gfx::Rect visible = anchor->GetVisibleBounds();
 +  visible.Offset(anchor->GetBoundsInScreen().OffsetFromOrigin());
++  if (visible.width() >= kWideAnchor) {
++    const gfx::Rect area = PhonePopupArea(visible);
++    gfx::Size size = bounds.size();
++    size.SetToMin(area.size());
++    return gfx::Rect(area.right() - size.width(), area.y(), size.width(),
++                     size.height());
++  }
 +  visible.ClampToCenteredSize(bounds.size());
 +  return visible;
 +}
@@ -17746,7 +17840,7 @@
 +  if (IsPhonePopup()) {
 +    gfx::Size size = kMaxSize;
 +    if (auto* anchor = GetAnchorView()) {
-+      size.SetToMin(anchor->GetVisibleBounds().size());
++      size.SetToMin(PhonePopupArea(anchor->GetVisibleBounds()).size());
 +    }
 +    size.SetToMax(gfx::Size(1, 1));
 +    return size;
@@ -17755,7 +17849,7 @@
  #if BUILDFLAG(IS_OZONE)
    // Some platforms like wayland don't allow clients to know the global
    // coordinates of the window. This means in those platforms we have no way to
-@@ -293,6 +339,12 @@
+@@ -293,6 +365,12 @@
    extension_view_ = AddChildView(std::make_unique<ExtensionViewViews>(
        browser_->GetProfile(), host_.get()));
    extension_view_->SetContainer(this);
@@ -17768,7 +17862,7 @@
    extension_view_->Init();
  
    // See comments in OnWidgetActivationChanged().
-@@ -318,6 +370,14 @@
+@@ -318,6 +396,14 @@
    // If the host had somehow finished loading, then we'd miss the notification
    // and not show.  This seems to happen in single-process mode.
    if (host_->has_loaded_once()) {
@@ -17783,7 +17877,7 @@
      ShowBubble();
    } else {
      // Wait to show the popup until the contained host finishes loading.
-@@ -326,6 +386,18 @@
+@@ -326,6 +412,18 @@
  }
  
  void ExtensionPopup::ShowBubble() {
@@ -18352,3 +18446,306 @@
    tab_strip_model->ChangeTabGroupVisuals(tab_group_id, visual_data);
 
    const std::optional<SavedTabGroup> saved_group2 =
+--- a/chrome/browser/ui/extensions/extension_install_blocked_dialog.cc
++++ b/chrome/browser/ui/extensions/extension_install_blocked_dialog.cc
+@@ -16,6 +16,12 @@
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/gfx/image/image_skia_operations.h"
+ 
++#if BUILDFLAG(IS_OHOS)
++#include "base/functional/callback_helpers.h"
++#include "chrome/browser/ui/ohos/phone_extension_prompt.h"
++#include "ui/strings/grit/ui_strings.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ namespace extensions {
+@@ -29,6 +35,23 @@
+     base::OnceClosure done_callback) {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M162);
+ 
++#if BUILDFLAG(IS_OHOS)
++  if (chrome::phone_extensions::UsePhoneDialogs()) {
++    base::DictValue model;
++    model.Set("kind", "notice");
++    model.Set("title", l10n_util::GetStringFUTF16(
++                           IDS_EXTENSION_BLOCKED_BY_POLICY_PROMPT_TITLE,
++                           ui_util::GetFixupExtensionNameForUIDisplay(extension_name),
++                           base::UTF8ToUTF16(extension_id)));
++    model.Set("body", custom_error_message);
++    model.Set("positive", l10n_util::GetStringUTF16(IDS_APP_OK));
++    chrome::phone_extensions::ShowDialog(
++        web_contents, std::move(model),
++        base::IgnoreArgs<const std::string&>(std::move(done_callback)));
++    return;
++  }
++#endif
++
+   ui::DialogModel::Builder dialog_builder;
+   dialog_builder
+       .SetTitle(l10n_util::GetStringFUTF16(
+--- a/chrome/browser/ui/extensions/extension_install_friction_dialog.cc
++++ b/chrome/browser/ui/extensions/extension_install_friction_dialog.cc
+@@ -22,6 +22,10 @@
+ #include "ui/base/window_open_disposition.h"
+ #include "ui/color/color_id.h"
+ 
++#if BUILDFLAG(IS_OHOS)
++#include "chrome/browser/ui/ohos/phone_extension_prompt.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ namespace {
+@@ -112,6 +116,35 @@
+ void ShowExtensionInstallFrictionDialog(
+     content::WebContents* web_contents,
+     base::OnceCallback<void(bool)> callback) {
++#if BUILDFLAG(IS_OHOS)
++  if (chrome::phone_extensions::UsePhoneDialogs()) {
++    base::DictValue model;
++    model.Set("kind", "confirmation");
++    model.Set("title", l10n_util::GetStringUTF16(
++                           IDS_EXTENSION_PROMPT_INSTALL_FRICTION_TITLE));
++    model.Set("body", l10n_util::GetStringFUTF16(
++                          IDS_EXTENSION_PROMPT_INSTALL_FRICTION_WARNING_TEXT,
++                          std::u16string()));
++    model.Set("positive", l10n_util::GetStringUTF16(
++                              IDS_EXTENSION_PROMPT_INSTALL_FRICTION_CONTINUE_BUTTON));
++    model.Set("negative", l10n_util::GetStringUTF16(IDS_CLOSE));
++    model.Set("denyPrimary", true);
++    chrome::phone_extensions::ShowDialog(
++        web_contents, std::move(model),
++        base::BindOnce(
++            [](base::OnceCallback<void(bool)> done, const std::string& answer) {
++              using Action = ExtensionInstallFrictionDialogAction;
++              const bool allow = answer == "allow";
++              ReportExtensionInstallFrictionDialogAction(
++                  allow ? Action::kContinueToInstall
++                        : answer == "deny" ? Action::kClose
++                                           : Action::kClosedWithoutUserAction);
++              std::move(done).Run(allow);
++            },
++            std::move(callback)));
++    return;
++  }
++#endif
+   auto dialog_delegate_unique =
+       std::make_unique<ExtensionInstallFrictionDialogDelegate>(
+           web_contents, std::move(callback));
+--- a/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
++++ b/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
+@@ -51,6 +51,14 @@
+ #include "extensions/common/extension.h"
+ #include "ui/base/l10n/l10n_util.h"
+ 
++#if BUILDFLAG(IS_OHOS)
++#include "chrome/browser/ui/ohos/phone_browser.h"
++#include "chrome/browser/ui/ohos/phone_extension_prompt.h"
++#include "chrome/grit/branded_strings.h"
++#include "chrome/grit/generated_resources.h"
++#include "extensions/browser/ui_util.h"
++#endif
++
+ #if BUILDFLAG(IS_CHROMEOS)
+ #include "ash/constants/notifier_catalogs.h"
+ #include "ash/public/cpp/system/toast_data.h"
+@@ -66,6 +74,16 @@
+ 
+ namespace {
+ 
++#if BUILDFLAG(IS_OHOS)
++void ShowPhoneNotice(Profile* profile, const std::u16string& text) {
++  if (profile && !profile->IsOffTheRecord() && !profile->ShutdownStarted()) {
++    chrome::NotifyPhoneExtensionNotice(
++        ProfileBrowserCollection::GetForProfile(profile)->GetLastActiveBrowser(),
++        text);
++  }
++}
++#endif
++
+ BrowserWindowInterface* FindOrCreateVisibleBrowser(Profile* profile) {
+   chrome::ScopedTabbedBrowserDisplayer displayer(profile);
+   BrowserWindowInterface* browser = displayer.browser_window_interface();
+@@ -116,6 +134,18 @@
+ void ExtensionInstallUIDesktop::OnInstallSuccess(
+     scoped_refptr<const extensions::Extension> extension,
+     const SkBitmap* icon) {
++#if BUILDFLAG(IS_OHOS)
++  if (chrome::phone_extensions::UsePhoneDialogs()) {
++    if (!IsUiDisabled() && extension->is_extension() &&
++        extension->manifest_version() == 3) {
++      ShowPhoneNotice(profile(), l10n_util::GetStringFUTF16(
++          IDS_EXTENSION_INSTALLED_HEADING,
++          extensions::ui_util::GetFixupExtensionNameForUIDisplay(
++              extension->name())));
++    }
++    return;
++  }
++#endif
+   if (IsUiDisabled() || skip_post_install_ui() || extension->is_theme()) {
+     return;
+   }
+@@ -173,6 +203,14 @@
+ void ExtensionInstallUIDesktop::OnInstallFailure(
+     const extensions::CrxInstallError& error) {
+   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M162);
++#if BUILDFLAG(IS_OHOS)
++  if (chrome::phone_extensions::UsePhoneDialogs()) {
++    if (!IsUiDisabled()) {
++      ShowPhoneNotice(profile(), error.message());
++    }
++    return;
++  }
++#endif
+   if (IsUiDisabled() || skip_post_install_ui()) {
+     return;
+   }
+--- a/chrome/browser/ui/extensions/extension_uninstall_dialog_impl.cc
++++ b/chrome/browser/ui/extensions/extension_uninstall_dialog_impl.cc
+@@ -18,6 +18,11 @@
+ #include "ui/base/models/dialog_model.h"
+ #include "ui/gfx/image/image_skia_operations.h"
+ 
++#if BUILDFLAG(IS_OHOS)
++#include "chrome/browser/ui/ohos/phone_extension_prompt.h"
++#include "ui/strings/grit/ui_strings.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ namespace {
+@@ -46,6 +51,12 @@
+   void Show() override;
+   void Close() override;
+ 
++#if BUILDFLAG(IS_OHOS)
++  void OnPhoneAnswer(const std::string& answer);
++  base::WeakPtr<Profile> phone_profile_;
++  base::OnceClosure close_phone_;
++#endif
++
+   // Pointer to the DialogModel for the dialog. This is cleared when the dialog
+   // is being closed and OnDialogClosed is reported. As such it prevents access
+   // to the dialog after it's been closed, as well as preventing multiple
+@@ -61,9 +72,21 @@
+     Profile* profile,
+     gfx::NativeWindow parent,
+     extensions::ExtensionUninstallDialog::Delegate* delegate)
+-    : extensions::ExtensionUninstallDialog(profile, parent, delegate) {}
++    : extensions::ExtensionUninstallDialog(profile, parent, delegate) {
++#if BUILDFLAG(IS_OHOS)
++  if (chrome::phone_extensions::UsePhoneDialogs()) {
++    phone_profile_ = profile->GetWeakPtr();
++  }
++#endif
++}
+ 
+ ExtensionUninstallDialogImpl::~ExtensionUninstallDialogImpl() {
++#if BUILDFLAG(IS_OHOS)
++  if (close_phone_) {
++    weak_ptr_factory_.InvalidateWeakPtrs();
++    std::move(close_phone_).Run();
++  }
++#endif
+   if (dialog_model_) {
+     dialog_model_->host()->Close();
+   }
+@@ -71,6 +94,36 @@
+ }
+ 
+ void ExtensionUninstallDialogImpl::Show() {
++#if BUILDFLAG(IS_OHOS)
++  if (chrome::phone_extensions::UsePhoneDialogs()) {
++    if (!phone_profile_ || phone_profile_->ShutdownStarted()) {
++      return;
++    }
++    base::DictValue model;
++    model.Set("kind", "confirmation");
++    model.Set("title", l10n_util::GetStringFUTF16(
++                           IDS_EXTENSION_PROMPT_UNINSTALL_TITLE,
++                           extensions::ui_util::GetFixupExtensionNameForUIDisplay(
++                               extension()->name())));
++    std::u16string body;
++    if (triggering_extension()) {
++      body = l10n_util::GetStringFUTF16(
++          IDS_EXTENSION_PROMPT_UNINSTALL_TRIGGERED_BY_EXTENSION,
++          extensions::ui_util::GetFixupExtensionNameForUIDisplay(
++              triggering_extension()->name()));
++    }
++    model.Set("body", body);
++    model.Set("positive", l10n_util::GetStringUTF16(
++                              IDS_EXTENSION_PROMPT_UNINSTALL_BUTTON));
++    model.Set("negative", l10n_util::GetStringUTF16(IDS_APP_CANCEL));
++    model.Set("denyPrimary", true);
++    close_phone_ = chrome::phone_extensions::ShowDialog(
++        chrome::phone_extensions::ActiveContents(phone_profile_.get(), parent()),
++        std::move(model), base::BindOnce(&ExtensionUninstallDialogImpl::OnPhoneAnswer,
++                                         weak_ptr_factory_.GetWeakPtr()));
++    return;
++  }
++#endif
+   ui::DialogModel::Builder dialog_builder;
+   dialog_builder.SetInternalName("ExtensionUninstallDialog")
+       .SetTitle(l10n_util::GetStringFUTF16(
+@@ -128,10 +181,31 @@
+ }
+ 
+ void ExtensionUninstallDialogImpl::Close() {
++#if BUILDFLAG(IS_OHOS)
++  if (chrome::phone_extensions::UsePhoneDialogs()) {
++    if (close_phone_) {
++      std::move(close_phone_).Run();
++    }
++    OnPhoneAnswer("dismiss");
++    return;
++  }
++#endif
+   CHECK(dialog_model_, base::NotFatalUntil::M162);
+   dialog_model_->host()->Close();
+ }
+ 
++#if BUILDFLAG(IS_OHOS)
++void ExtensionUninstallDialogImpl::OnPhoneAnswer(const std::string& answer) {
++  if (!phone_profile_ || phone_profile_->ShutdownStarted()) {
++    return;
++  }
++  phone_profile_.reset();
++  close_phone_.Reset();
++  OnDialogClosed(answer == "allow" ? CLOSE_ACTION_UNINSTALL
++                                   : CLOSE_ACTION_CANCELED);
++}
++#endif
++
+ void ExtensionUninstallDialogImpl::DialogAccepted() {
+   CHECK(dialog_model_, base::NotFatalUntil::M162);
+   const bool checkbox_is_checked =
+--- a/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
++++ b/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
+@@ -60,6 +60,10 @@
+ #include "ui/views/widget/widget_delegate.h"
+ #include "ui/views/window/dialog_delegate.h"
+ 
++#if BUILDFLAG(IS_OHOS)
++#include "chrome/browser/ui/ohos/phone_extension_prompt.h"
++#endif
++
+ using content::OpenURLParams;
+ using content::Referrer;
+ using extensions::InstallPromptData;
+@@ -88,6 +92,14 @@
+     std::unique_ptr<InstallPromptData> prompt) {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M162);
+ 
++#if BUILDFLAG(IS_OHOS)
++  if (chrome::phone_extensions::UsePhoneDialogs()) {
++    chrome::phone_extensions::ShowInstallPrompt(
++        std::move(show_params), std::move(done_callback), std::move(prompt));
++    return;
++  }
++#endif
++
+   // If the dialog has to be parented to WebContents, force activate the
+   // contents. See crbug.com/40059470.
+   content::WebContents* web_contents = show_params->GetParentWebContents();

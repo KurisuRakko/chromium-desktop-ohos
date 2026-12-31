@@ -17,6 +17,7 @@ export interface SiteSetting {
   ask?: boolean;
   canAdd?: boolean;
   narrow?: boolean;
+  screens?: number;
   windowEditable?: boolean;
   patterns?: DesktopPattern[];
   prompt?: number;
@@ -214,8 +215,19 @@ export function hasSystemPermissions(key: string): boolean {
   return ['location', 'microphone', 'camera', 'bluetooth', 'scanning', 'clipboard'].includes(key);
 }
 
+export const screenNames: string[] = ['单屏', '双屏', '三屏'];
+const BY_SCREEN: number = 8;
+
+export function desktopByScreen(item: SiteSetting): boolean {
+  return !item.enabled && ((item.screens ?? 0) & BY_SCREEN) !== 0;
+}
+
+export function desktopOnScreen(item: SiteSetting, form: number): boolean {
+  return ((item.screens ?? 0) & (1 << form)) !== 0;
+}
+
 export function siteSummary(item: SiteSetting): string {
-  if (item.key === 'desktop') { return item.enabled ? '请求获取桌面版视图' : '请求使用移动视图'; }
+  if (item.key === 'desktop') { return desktopByScreen(item) ? '按屏幕形态选择' : item.enabled ? '请求获取桌面版视图' : '请求使用移动视图'; }
   if (item.key === 'darkWeb') { return item.enabled ? '使用深色主题时调暗网站' : '关闭'; }
   if (item.key === 'siteData') { return item.enabled ? '允许网站在您的设备上保存数据' : '不允许网站在您的设备上保存数据'; }
   if (item.key === 'optimizer') { return item.enabled ? '已开启' : '已关闭'; }
@@ -351,11 +363,12 @@ export function ruleValueLabel(rule: SiteRule): string {
 
 // The normal renderer uses HostContentSettingsMap. ArkWeb reads the same
 // ordered desktop patterns without sending private URLs to the normal profile.
-export function desktopForHost(pref: SiteSetting | undefined, host: string, width: number): boolean {
+export function desktopForHost(pref: SiteSetting | undefined, host: string, width: number, form: number = 0): boolean {
   if (!pref || !host) { return false; }
   const name = host.toLowerCase().replace(/\.$/, '');
   const match = pref.patterns?.find((pattern: DesktopPattern) =>
     name === pattern.host || (pattern.domain && name.endsWith('.' + pattern.host)));
   if (match) { return match.enabled; }
+  if (desktopByScreen(pref)) { return desktopOnScreen(pref, form); }
   return pref.enabled && !(pref.narrow && width > 0 && width < 600);
 }

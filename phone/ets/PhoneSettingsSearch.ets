@@ -214,6 +214,7 @@ function siteSettings(index: SettingsIndex, sites: SiteSetting[]): void {
     if (site.enabled && site.prompt !== undefined) {
       promptNames.forEach((label: string) => index.add(parent, label, title, page));
     }
+    if (site.key === 'desktop') { index.add(parent, '按屏幕形态选择', title, page); }
     if (site.key === 'desktop' && site.enabled) {
       index.add(parent, '当窗口狭窄时，请求使用移动版视图', '', page);
     }

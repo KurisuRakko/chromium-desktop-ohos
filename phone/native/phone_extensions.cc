@@ -4,15 +4,22 @@
 
 #include "chrome/browser/ui/ohos/phone_extensions.h"
 
+#include <memory>
 #include <string_view>
 #include <utility>
 
+#include "base/base64.h"
 #include "base/command_line.h"
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/json/json_reader.h"
+#include "base/location.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/extensions/extension_util.h"
@@ -28,15 +35,18 @@
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_system.h"
+#include "extensions/browser/image_loader.h"
 #include "extensions/browser/management_policy.h"
 #include "extensions/browser/uninstall_reason.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_set.h"
 #include "extensions/common/manifest.h"
+#include "extensions/common/manifest_handlers/icons_handler.h"
 #include "extensions/common/mojom/manifest.mojom-shared.h"
 #include "extensions/common/permissions/permission_message.h"
 #include "extensions/common/permissions/permissions_data.h"
+#include "ui/gfx/image/image.h"
 
 namespace chrome::phone_extensions {
 
@@ -159,6 +169,79 @@ std::string_view Source(const Extension& extension) {
              : "浏览器安装";
 }
 
+class IconList {
+ public:
+  void Append(extensions::ImageLoader* loader,
+              const Extension& extension,
+              base::DictValue item) {
+    const size_t index = items_.size();
+    items_.Append(std::move(item));
+    if (!loader) {
+      return;
+    }
+    auto icon = extensions::IconsInfo::GetIconResource(
+        &extension, 48, ExtensionIconSet::Match::kBigger);
+    if (icon.empty()) {
+      return;
+    }
+    ++pending_;
+    loader->LoadImageAsync(
+        &extension, icon, gfx::Size(96, 96),
+        base::BindOnce(&IconList::Loaded, weak_factory_.GetWeakPtr(), index));
+  }
+
+  static void Send(std::unique_ptr<IconList> list,
+                   base::WeakPtr<Profile> profile,
+                   base::WeakPtr<BrowserWindowInterface> window,
+                   base::DictValue result,
+                   Reply reply) {
+    // A cache hit can call Loaded inline, before all rows have been added.
+    list->finish_ = base::BindOnce(
+        [](base::WeakPtr<Profile> profile,
+           base::WeakPtr<BrowserWindowInterface> window, base::DictValue result,
+           Reply reply, base::ListValue items) {
+          if (profile && !profile->ShutdownStarted() && window &&
+              !window->IsDeleteScheduled() && window->GetProfile() == profile.get()) {
+            result.Set("items", std::move(items));
+            std::move(reply).Run(std::move(result));
+          }
+        },
+        profile, window, std::move(result), std::move(reply));
+    if (!list->pending_) {
+      list->Finish();
+      return;
+    }
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&IconList::Finish, std::move(list)),
+        base::Seconds(1));
+  }
+
+ private:
+  void Loaded(size_t index, const gfx::Image& image) {
+    if (!image.IsEmpty()) {
+      if (auto png = image.As1xPNGBytes(); png && png->size()) {
+        items_[index].GetDict().Set(
+            "icon", "data:image/png;base64," + base::Base64Encode(base::span(*png)));
+      }
+    }
+    if (!--pending_) {
+      Finish();
+    }
+  }
+
+  void Finish() {
+    if (finish_) {
+      weak_factory_.InvalidateWeakPtrs();
+      std::move(finish_).Run(std::move(items_));
+    }
+  }
+
+  size_t pending_ = 0;
+  base::ListValue items_;
+  base::OnceCallback<void(base::ListValue)> finish_;
+  base::WeakPtrFactory<IconList> weak_factory_{this};
+};
+
 void Respond(base::WeakPtr<Profile> profile,
              base::WeakPtr<BrowserWindowInterface> window,
              std::string request,
@@ -185,7 +268,8 @@ void Respond(base::WeakPtr<Profile> profile,
       result.Set("review", std::move(review));
     }
     auto* page = AddActionContext(window.get(), result);
-    base::ListValue items;
+    auto items = std::make_unique<IconList>();
+    auto* loader = extensions::ImageLoader::Get(profile.get());
     for (const auto& extension :
          ExtensionRegistry::Get(profile.get())->GenerateInstalledExtensionsSet()) {
       if (!IsUserExtension(*extension)) {
@@ -205,9 +289,11 @@ void Respond(base::WeakPtr<Profile> profile,
       item.Set("hasOptions", enabled && HasOptions(*extension));
       item.Set("warnings",
                Warnings(extension->permissions_data()->GetPermissionMessages()));
-      items.Append(std::move(item));
+      items->Append(loader, *extension, std::move(item));
     }
-    result.Set("items", std::move(items));
+    IconList::Send(std::move(items), profile, window, std::move(result),
+                   std::move(reply));
+    return;
   }
   std::move(reply).Run(std::move(result));
 }
